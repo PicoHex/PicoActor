@@ -47,6 +47,16 @@
          .github/workflows/upstream-watch.yml reports a band exit, because a restore is
          silent about exactly that move. The versions a build resolved are in the
          `resolved-versions` CI artifact, not in a tracked file.
+
+         A PUBLISHED VERSION CAN BE INVISIBLE: from China, api.nuget.org answers 302 to
+         nuget.azure.cn, whose INDEX lags the real feed by hours or days while the package
+         files on globalcdn.nuget.org are already there. Symptom is NU1102 "unable to find
+         X (>= <new patch>) - nearest version <previous>" for a version that demonstrably
+         exists. Check it before believing the error: request
+         https://globalcdn.nuget.org/packages/<id>.<version>.nupkg (200 = published) or
+         query azuresearch-usnc.nuget.org. Workaround without touching this file: put the
+         .nupkg into artifacts/nupkg (the `local` feed NuGet.config declares), leave the
+         float alone, and restore - the float then resolves the new version.
          Dependabot groups the declarations: see .github/dependabot.yml.
 
          Known consequence of floating PicoDI.Abs / PicoLog.Abs / PicoMediator.Abs:
