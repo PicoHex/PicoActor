@@ -189,7 +189,7 @@ public sealed class FixGGeneratorIdentityTests
             .That(
                 FixCGeneratorHarness.CountOccurrences(
                     source!,
-                    "static s => new global::PicoActor.Abs.EnvelopeSubscriberBridge<"
+                    "global::PicoActor.Abs.EnvelopeSubscriberBridges.RegisterSubscriberBridge<"
                 )
             )
             .IsEqualTo(1);

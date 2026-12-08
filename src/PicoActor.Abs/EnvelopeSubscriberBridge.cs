@@ -12,7 +12,12 @@ namespace PicoActor.Abs;
 /// <c>MakeGenericType</c>, so AOT stays safe.
 /// </para>
 /// <para>
-/// Public on purpose: consumer projects compile the generated registration that names it.
+/// INTERNAL, and that is the point: the type is not part of this package's public surface.
+/// The registration that names it is emitted into the CONSUMER's assembly, which cannot see an
+/// internal type — so the registration lives here too, in
+/// <see cref="RegisterSubscriberBridges"/>, and the generated code only passes the closed type
+/// as a generic argument to that method. The public surface therefore stays exactly what it was
+/// before this type existed.
 /// </para>
 /// <para>
 /// The type parameter carries the SAME constraint as
@@ -35,7 +40,7 @@ namespace PicoActor.Abs;
 /// </list>
 /// </para>
 /// </summary>
-public sealed class EnvelopeSubscriberBridge<TEvent>(ISvcScope scope)
+internal sealed class EnvelopeSubscriberBridge<TEvent>(ISvcScope scope)
     : ISubscriber<DomainEventEnvelope>
     where TEvent : IDomainEvent
 {
@@ -88,5 +93,38 @@ public sealed class EnvelopeSubscriberBridge<TEvent>(ISvcScope scope)
 
         if (exceptions is { Count: > 0 })
             throw new AggregateException(exceptions);
+    }
+}
+
+/// <summary>
+/// The public entry point the generated code calls once per distinct event type: it registers the
+/// bridge for <typeparamref name="TEvent"/> as an
+/// <see cref="ISubscriber{T}"/> of <see cref="DomainEventEnvelope"/>.
+/// <para>
+/// It exists because <see cref="EnvelopeSubscriberBridge{TEvent}"/> is INTERNAL. The generated
+/// registration is compiled in the consumer's assembly, which cannot name an internal type of this
+/// package; passing the closed type as a generic argument to this <c>public</c> method gives it a
+/// way to register the bridge without ever naming it. The type argument is written by the
+/// generator as a closed generic (<c>typeof</c> style), never reflected, so AOT still resolves it.
+/// </para>
+/// <para>
+/// One line per event type in the generated file — that is the entire generated-code footprint of
+/// the envelope bridge.
+/// </para>
+/// </summary>
+public static class EnvelopeSubscriberBridges
+{
+    /// <summary>Register the bridge for <typeparamref name="TEvent"/> in <paramref name="container"/>.</summary>
+    public static void RegisterSubscriberBridge<TEvent>(ISvcContainer container)
+        where TEvent : IDomainEvent
+    {
+        ArgumentNullException.ThrowIfNull(container);
+        container.Register(
+            SvcDescriptor.Create(
+                typeof(ISubscriber<DomainEventEnvelope>),
+                static scope => new EnvelopeSubscriberBridge<TEvent>(scope),
+                SvcLifetime.Transient
+            )
+        );
     }
 }

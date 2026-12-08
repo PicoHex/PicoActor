@@ -14,7 +14,7 @@ public sealed class ActorSubscriberGeneratorOutputTests
 {
     /// <summary>The one marker a bridge registration emits; counted instead of classes.</summary>
     private const string BridgeRegistrationMarker =
-        "static s => new global::PicoActor.Abs.EnvelopeSubscriberBridge<";
+        "global::PicoActor.Abs.EnvelopeSubscriberBridges.RegisterSubscriberBridge<";
 
     private const string InputSource = """
         using PicoActor.Abs;
@@ -151,10 +151,10 @@ public sealed class ActorSubscriberGeneratorOutputTests
         // exactly 2 bridge registrations (Paid, Shipped), each closing over its own type
         await Assert.That(CountOccurrences(source, BridgeRegistrationMarker)).IsEqualTo(2);
         await Assert
-            .That(CountOccurrences(source, "EnvelopeSubscriberBridge<global::Paid>("))
+            .That(CountOccurrences(source, "RegisterSubscriberBridge<global::Paid>("))
             .IsEqualTo(1);
         await Assert
-            .That(CountOccurrences(source, "EnvelopeSubscriberBridge<global::Shipped>("))
+            .That(CountOccurrences(source, "RegisterSubscriberBridge<global::Shipped>("))
             .IsEqualTo(1);
     }
 
@@ -174,15 +174,14 @@ public sealed class ActorSubscriberGeneratorOutputTests
         // compile-time type, never a reflected one (no MakeGenericType: AOT stays safe)...
         await Assert
             .That(source)
-            .Contains("global::PicoActor.Abs.EnvelopeSubscriberBridge<global::Paid>");
-        // ...and it reaches the container through the one-line helper, whose generic argument IS
-        // the service type. Asserting the service type here (rather than a typeof(...) at the call
-        // site) keeps the check about WHAT is registered while allowing the collapsed shape.
+            .Contains("RegisterSubscriberBridge<global::Paid>(container)");
+        // ...and it reaches the container through the package's public entry point, which does the
+        // registration itself (the bridge is internal, so generated code cannot name it). The
+        // assertion is about WHAT is registered — one bridge per event type — not about the
+        // spelling of the descriptor.
         await Assert
             .That(source)
-            .Contains(
-                "Reg<global::PicoMediator.Abs.ISubscriber<global::PicoActor.Abs.DomainEventEnvelope>>"
-            );
+            .Contains("global::PicoActor.Abs.EnvelopeSubscriberBridges.RegisterSubscriberBridge<");
 
         // ...and none of the per-type body survives.
         await Assert.That(source).DoesNotContain("Handle(");
@@ -336,10 +335,10 @@ public sealed class ActorSubscriberGeneratorOutputTests
         // an explicit type argument cannot, so the collision-suffix machinery is gone.
         await Assert.That(CountOccurrences(source, BridgeRegistrationMarker)).IsEqualTo(2);
         await Assert
-            .That(CountOccurrences(source, "EnvelopeSubscriberBridge<global::My.Event>("))
+            .That(CountOccurrences(source, "RegisterSubscriberBridge<global::My.Event>("))
             .IsEqualTo(1);
         await Assert
-            .That(CountOccurrences(source, "EnvelopeSubscriberBridge<global::My_Event>("))
+            .That(CountOccurrences(source, "RegisterSubscriberBridge<global::My_Event>("))
             .IsEqualTo(1);
 
         // And the file still compiles as one tree (duplicate type would be CS0101).

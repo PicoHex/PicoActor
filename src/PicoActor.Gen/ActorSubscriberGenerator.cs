@@ -608,17 +608,15 @@ public sealed class ActorSubscriberGenerator : IIncrementalGenerator
             );
         }
         sb.AppendLine();
-        // One registration per DISTINCT event type, all of them naming the single generic
-        // bridge — and each collapses into the SAME one-line helper the subscribers use: the
-        // bridge's factory is Func<ISvcScope, ISubscriber<DomainEventEnvelope>>, which is exactly
-        // the shape Reg<T> wraps, so the service type is its generic argument and the factory is
-        // the second argument. The closed generic is named with typeof, never built by reflection
-        // or MakeGenericType, so the AOT compiler resolves it.
+        // One registration per DISTINCT event type. The bridge itself is INTERNAL to PicoActor.Abs,
+        // so the generated code cannot name it: it passes the closed event type as a generic
+        // argument to the package's public entry point instead, and THAT does the registration.
+        // Compile-time type argument, never reflection or MakeGenericType — AOT stays safe.
         foreach (var eventType in distinctEventTypes)
         {
             sb.AppendLine(
-                "        Reg<global::PicoMediator.Abs.ISubscriber<global::PicoActor.Abs.DomainEventEnvelope>>"
-                    + $"(container, static s => new global::PicoActor.Abs.EnvelopeSubscriberBridge<{eventType}>(s));"
+                "        global::PicoActor.Abs.EnvelopeSubscriberBridges"
+                    + $".RegisterSubscriberBridge<{eventType}>(container);"
             );
         }
         sb.AppendLine("    }");
