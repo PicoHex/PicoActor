@@ -595,19 +595,24 @@ public sealed class ActorSubscriberGenerator : IIncrementalGenerator
             "    internal static void ConfigureGeneratedHandlers(global::PicoDI.Abs.ISvcContainer container)"
         );
         sb.AppendLine("    {");
+        // One line per handler. The five-line `container.Register(SvcDescriptor.Create(
+        // typeof(...), factory, lifetime))` block is spelled out ONCE, in Reg<T> below — the
+        // emitted call site names the service type as its generic argument instead, which is
+        // the same typeof(T) once the helper is instantiated. Nothing about the registration
+        // changes: same key, same factory, same lifetime, still compile-time types only (no
+        // reflection, no MakeGenericType).
         foreach (var s in usable)
         {
-            sb.AppendLine("        container.Register(global::PicoDI.Abs.SvcDescriptor.Create(");
             sb.AppendLine(
-                $"            typeof(global::PicoActor.Abs.IDomainEventSubscriber<{s.EventTypeFqn}>),"
+                $"        Reg<global::PicoActor.Abs.IDomainEventSubscriber<{s.EventTypeFqn}>>(container, {EmitFactory(s)});"
             );
-            sb.AppendLine($"            {EmitFactory(s)},");
-            sb.AppendLine("            global::PicoDI.Abs.SvcLifetime.Transient));");
-            sb.AppendLine();
         }
+        sb.AppendLine();
         // One registration per DISTINCT event type, all of them naming the single generic
         // bridge. The Type argument is written out (typeof), never built with reflection or
         // MakeGenericType: the closed generic type must be resolvable by the AOT compiler.
+        // The bridge takes an ISvcScope (not the scope-typed factory Reg<T> wraps), so it is
+        // NOT collapsible through the same helper without changing the factory's shape.
         foreach (var eventType in distinctEventTypes)
         {
             sb.AppendLine(
@@ -618,6 +623,8 @@ public sealed class ActorSubscriberGenerator : IIncrementalGenerator
             );
         }
         sb.AppendLine("    }");
+        sb.AppendLine();
+        sb.AppendLine(HelperSource);
         sb.AppendLine("}");
         context.AddSource(
             $"PicoActorSubscriberRegistrations.{safeAssemblyName}.g.cs",
@@ -649,6 +656,28 @@ public sealed class ActorSubscriberGenerator : IIncrementalGenerator
                 subscriber.DiagnosticMappedLineSpan
             );
     }
+
+    /// <summary>
+    /// The one place the descriptor shape is spelled out, emitted INTO the generated class so
+    /// the per-handler call site is a single line. It is a private local helper: no public API
+    /// is created, nothing moves into PicoActor.Abs, and it has no name to collide with a
+    /// consumer's type (it lives inside <c>PicoActorSubscriberRegistrations_&lt;asm&gt;</c>).
+    /// <para>
+    /// <c>where T : class</c> is not decoration: <c>SvcDescriptor.Create&lt;T&gt;</c> requires
+    /// it, and the factory delegate is <c>Func&lt;ISvcScope, T&gt;</c> so that a call site can
+    /// pass a <c>static _ =&gt; new Handler()</c> lambda (natural type
+    /// <c>Func&lt;ISvcScope, Handler&gt;</c>) without an explicit cast. The emitted service
+    /// type is the container's KEY (<c>typeof(T)</c>, the closed interface), so the descriptor
+    /// is registered exactly as before.
+    /// </para>
+    /// <para>
+    /// C# 11 floor, like all generated code: no collection expressions, no <c>??=</c>.
+    /// </para>
+    /// </summary>
+    private const string HelperSource =
+        @"    private static void Reg<T>(global::PicoDI.Abs.ISvcContainer container, global::System.Func<global::PicoDI.Abs.ISvcScope, T> factory)
+        where T : class
+        => container.Register(global::PicoDI.Abs.SvcDescriptor.Create(typeof(T), factory, global::PicoDI.Abs.SvcLifetime.Transient));";
 
     private static string EmitFactory(SubscriberInfo s)
     {

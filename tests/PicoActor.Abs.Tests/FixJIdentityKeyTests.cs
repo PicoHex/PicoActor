@@ -40,20 +40,16 @@ public sealed class FixJIdentityKeyTests
 
     /// <summary>
     /// How many times the generated configurator registers THIS handler for THIS event type:
-    /// one SvcDescriptor.Create whose service key is the event-typed subscriber and whose
-    /// factory constructs the handler. Joined with Environment.NewLine because generated code
-    /// is emitted through StringBuilder.AppendLine (platform newline).
+    /// one collapsed <c>Reg&lt;TSvc&gt;(container, factory)</c> call whose generic argument is
+    /// the event-typed subscriber key and whose factory constructs the handler. Counted as one
+    /// whitespace-free string so it survives the emitter's line wrapping.
     /// </summary>
     private static int RegistrationCount(string generated, string eventTypeFqn) =>
         FixCGeneratorHarness.CountOccurrences(
             generated,
-            "SvcDescriptor.Create("
-                + Environment.NewLine
-                + "            typeof(global::PicoActor.Abs.IDomainEventSubscriber<"
+            "Reg<global::PicoActor.Abs.IDomainEventSubscriber<"
                 + eventTypeFqn
-                + ">),"
-                + Environment.NewLine
-                + "            static _ => new global::Shop.TwoEventHandler(),"
+                + ">>(container, static _ => new global::Shop.TwoEventHandler())"
         );
 
     [Test]
