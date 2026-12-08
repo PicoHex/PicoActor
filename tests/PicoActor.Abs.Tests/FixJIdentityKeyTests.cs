@@ -81,12 +81,12 @@ public sealed class FixJIdentityKeyTests
         await Assert.That(RegistrationCount(source!, "global::Shop.Paid")).IsEqualTo(1);
         await Assert.That(RegistrationCount(source!, "global::Shop.Shipped")).IsEqualTo(1);
 
-        // One envelope bridge per distinct event type.
+        // One envelope bridge registration per distinct event type.
         await Assert
             .That(
                 FixCGeneratorHarness.CountOccurrences(
                     source!,
-                    "internal sealed class PicoActorEnvelopeBridge_"
+                    "static s => new global::PicoActor.Abs.EnvelopeSubscriberBridge<"
                 )
             )
             .IsEqualTo(2);

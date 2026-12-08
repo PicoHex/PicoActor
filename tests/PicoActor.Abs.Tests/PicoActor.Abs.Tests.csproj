@@ -10,6 +10,10 @@
     <!-- 2026.8.1 bridge 生成代码需要(PicoMediator 主包的 MediatorAutoSubscriptionRegistry + PicoDI.Abs) -->
     <PackageReference Include="PicoMediator" />
     <PackageReference Include="PicoDI.Abs" />
+    <!-- The real container: the bridge behavior tests resolve the GENERATED registrations
+         and deliver through them, which needs a container that applies the configurators
+         (a hand-rolled ISvcScope fake would only test the fake). -->
+    <PackageReference Include="PicoDI" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" PrivateAssets="all" />
     <ProjectReference Include="..\..\src\PicoActor.Abs\PicoActor.Abs.csproj" />
     <ProjectReference

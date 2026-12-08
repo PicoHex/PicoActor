@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using PicoActor.Gen;
@@ -6,10 +5,17 @@ using PicoActor.Gen;
 namespace PicoActor.Abs.Tests;
 
 // Verifies the REAL generator output — not mirrored strings. Guards the
-// multi-subscriber invariant: one envelope bridge per DISTINCT event type
-// (not per handler class), so two handlers for the same event both receive it.
+// multi-subscriber invariant: one envelope bridge REGISTRATION per DISTINCT event type
+// (not per handler class), so two handlers for the same event both receive it. The bridge
+// class itself is now a single generic library type, so nothing here asserts a generated
+// Handle body: EnvelopeBridgeBehaviorTests resolves the registration and delivers through
+// it instead.
 public sealed class ActorSubscriberGeneratorOutputTests
 {
+    /// <summary>The one marker a bridge registration emits; counted instead of classes.</summary>
+    private const string BridgeRegistrationMarker =
+        "static s => new global::PicoActor.Abs.EnvelopeSubscriberBridge<";
+
     private const string InputSource = """
         using PicoActor.Abs;
         using PicoMediator.Abs;
@@ -128,52 +134,61 @@ public sealed class ActorSubscriberGeneratorOutputTests
     }
 
     [Test]
-    public async Task OneBridgePerEventType_NotPerHandlerClass()
+    public async Task OneBridgeRegistrationPerEventType_NotPerHandlerClass()
     {
         var driver = RunGenerator("App");
         var source = FindGeneratedSource(driver, "PicoActorSubscriberRegistrations")!;
 
-        // 3 handler classes (Paid ×2, Shipped ×1) → 3 handler registrations
+        // 3 handler classes (Paid ×2, Shipped ×1) → 3 handler registrations. Two of them
+        // declare the Paid service key; ShippedHandler is the other service key.
         await Assert
             .That(CountOccurrences(source, "IDomainEventSubscriber<global::Paid>"))
-            .IsGreaterThanOrEqualTo(3);
+            .IsEqualTo(2);
+        await Assert
+            .That(CountOccurrences(source, "IDomainEventSubscriber<global::Shipped>"))
+            .IsEqualTo(1);
 
-        // exactly 2 bridge classes (Paid, Shipped) and 2 bridge registrations
+        // exactly 2 bridge registrations (Paid, Shipped), each closing over its own type
+        await Assert.That(CountOccurrences(source, BridgeRegistrationMarker)).IsEqualTo(2);
         await Assert
-            .That(CountOccurrences(source, "internal sealed class PicoActorEnvelopeBridge_"))
-            .IsEqualTo(2);
+            .That(CountOccurrences(source, "EnvelopeSubscriberBridge<global::Paid>("))
+            .IsEqualTo(1);
         await Assert
-            .That(CountOccurrences(source, "static scope => new PicoActorEnvelopeBridge_"))
-            .IsEqualTo(2);
+            .That(CountOccurrences(source, "EnvelopeSubscriberBridge<global::Shipped>("))
+            .IsEqualTo(1);
     }
 
+    /// <summary>
+    /// The bridge logic now lives ONCE, in PicoActor.Abs.EnvelopeSubscriberBridge&lt;TEvent&gt;
+    /// (covered behaviorally by EnvelopeBridgeBehaviorTests). Generated code may only name
+    /// it: no Handle body, no envelope narrowing, no exception aggregation may come back —
+    /// that would re-inflate the file by ~36 lines per distinct event type.
+    /// </summary>
     [Test]
-    public async Task Bridge_NarrowsAndDeliversTypedEnvelope()
+    public async Task GeneratedSource_RegistersTheGenericBridge_AndCarriesNoHandleBody()
     {
         var driver = RunGenerator("App");
         var source = FindGeneratedSource(driver, "PicoActorSubscriberRegistrations")!;
 
-        await Assert.That(source).Contains("if (envelope.Event is global::Paid e)");
+        // The single library type is named, per event type, with an EXPLICIT typeof (no
+        // reflection, no MakeGenericType — AOT must stay safe)...
+        await Assert
+            .That(source)
+            .Contains("global::PicoActor.Abs.EnvelopeSubscriberBridge<global::Paid>");
         await Assert
             .That(source)
             .Contains(
-                "_scope.TryGetServices(typeof(global::PicoActor.Abs.IDomainEventSubscriber<global::Paid>), out var rawHandlers)"
+                "typeof(global::PicoMediator.Abs.ISubscriber<global::PicoActor.Abs.DomainEventEnvelope>)"
             );
-        await Assert
-            .That(source)
-            .Contains(
-                "new global::PicoActor.Abs.DomainEventEnvelope<global::Paid>(envelope.ActorId, envelope.Version, e)"
-            );
-        // Explicit List construction, not a collection expression: the generated file compiles
-        // under the CONSUMER's LangVersion, and `??= []` requires C# 12 (CS9058 at C# 11).
-        await Assert
-            .That(source)
-            .Contains(
-                "exceptions = new global::System.Collections.Generic.List<global::System.Exception>();"
-            );
-        await Assert
-            .That(source)
-            .Contains("throw new global::System.AggregateException(exceptions)");
+
+        // ...and none of the per-type body survives.
+        await Assert.That(source).DoesNotContain("Handle(");
+        await Assert.That(source).DoesNotContain("if (envelope.Event is");
+        await Assert.That(source).DoesNotContain("TryGetServices");
+        await Assert.That(source).DoesNotContain("DomainEventEnvelope<");
+        await Assert.That(source).DoesNotContain("AggregateException");
+        await Assert.That(source).DoesNotContain("ICommandSender is not registered");
+        await Assert.That(source).DoesNotContain("internal sealed class");
     }
 
     [Test]
@@ -290,7 +305,8 @@ public sealed class ActorSubscriberGeneratorOutputTests
             public record Event(int Id) : IDomainEvent;
         }
 
-        // Sanitizes to the same bridge identifier as global::My.Event
+        // Sanitizes to the same identifier as global::My.Event — used to collide as two
+        // generated bridge CLASS names (CS0101); a generic registration cannot.
         public record My_Event(int Id) : IDomainEvent;
 
         public sealed class EventHandler : IDomainEventSubscriber<My.Event>
@@ -307,31 +323,30 @@ public sealed class ActorSubscriberGeneratorOutputTests
         """;
 
     [Test]
-    public async Task EventTypesWithCollidingSanitizedNames_ProduceDistinctBridgeClasses()
+    public async Task EventTypesWithCollidingSanitizedNames_StayDistinctRegistrations()
     {
         var driver = RunGenerator("App", CollidingNamesSource);
         var source = FindGeneratedSource(driver, "PicoActorSubscriberRegistrations")!;
 
-        var bridgeNames = Regex
-            .Matches(source, @"internal sealed class (PicoActorEnvelopeBridge_\w+) :")
-            .Select(m => m.Groups[1].Value)
-            .ToArray();
+        // Two event types → two registrations whose generic arguments are spelled apart.
+        // A name-mangled class could collide here (that is why BuildBridgeNames existed);
+        // an explicit type argument cannot, so the collision-suffix machinery is gone.
+        await Assert.That(CountOccurrences(source, BridgeRegistrationMarker)).IsEqualTo(2);
+        await Assert
+            .That(CountOccurrences(source, "EnvelopeSubscriberBridge<global::My.Event>("))
+            .IsEqualTo(1);
+        await Assert
+            .That(CountOccurrences(source, "EnvelopeSubscriberBridge<global::My_Event>("))
+            .IsEqualTo(1);
 
-        // Two distinct event types → two distinct bridge classes (one file, so a name
-        // collision would be a CS0101 duplicate-class error)
-        await Assert.That(bridgeNames.Length).IsEqualTo(2);
-        await Assert.That(bridgeNames.Distinct(StringComparer.Ordinal).Count()).IsEqualTo(2);
-    }
-
-    [Test]
-    public async Task Bridge_MissingCommandSenderRegistration_FailsWithDiagnostic()
-    {
-        var driver = RunGenerator("App");
-        var source = FindGeneratedSource(driver, "PicoActorSubscriberRegistrations")!;
-
-        // Without AddPicoActor() the port is unregistered: the bridge must fail loudly
-        // with an actionable message instead of passing null into the handler.
-        await Assert.That(source).Contains("ICommandSender is not registered");
+        // And the file still compiles as one tree (duplicate type would be CS0101).
+        await Assert
+            .That(
+                driver
+                    .GetRunResult()
+                    .Diagnostics.Where(static d => d.Severity == DiagnosticSeverity.Error)
+            )
+            .IsEmpty();
     }
 
     // ═══════════════════════════════════════════════════════════
