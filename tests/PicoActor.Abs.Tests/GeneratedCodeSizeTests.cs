@@ -110,12 +110,27 @@ public sealed class GeneratedCodeSizeTests
     {
         var source = GeneratedSource(8);
 
+        // The descriptor is spelled ONCE, inside the helper: typeof(T), the factory and the
+        // lifetime all live there, and every call site names the service type as the generic
+        // argument instead. Both spellings produce the same registration, so this is the shape
+        // the AOT compiler sees — not a weakening of what is registered.
         await Assert.That(source).Contains("typeof(T)");
         // The constraint that both the delegate conversion and SvcDescriptor.Create<T> need.
         await Assert.That(source).Contains("where T : class");
         await Assert
             .That(FixCGeneratorHarness.CountOccurrences(source, "SvcLifetime.Transient"))
-            .IsEqualTo(9);
+            .IsEqualTo(1);
+
+        // Every registration — subscribers AND bridges — goes through the helper, so the
+        // descriptor is spelled exactly ONCE in the whole file: inside Reg<T>. A second
+        // occurrence means a call site hand-rolled a block again, which is exactly the
+        // boilerplate this refactor removed.
+        await Assert
+            .That(FixCGeneratorHarness.CountOccurrences(source, "SvcDescriptor.Create("))
+            .IsEqualTo(1);
+        await Assert
+            .That(FixCGeneratorHarness.CountOccurrences(source, "Reg<"))
+            .IsGreaterThanOrEqualTo(9);
     }
 
     /// <summary>

@@ -170,15 +170,18 @@ public sealed class ActorSubscriberGeneratorOutputTests
         var driver = RunGenerator("App");
         var source = FindGeneratedSource(driver, "PicoActorSubscriberRegistrations")!;
 
-        // The single library type is named, per event type, with an EXPLICIT typeof (no
-        // reflection, no MakeGenericType — AOT must stay safe)...
+        // The single library type is named, per event type, as a CLOSED generic argument — a
+        // compile-time type, never a reflected one (no MakeGenericType: AOT stays safe)...
         await Assert
             .That(source)
             .Contains("global::PicoActor.Abs.EnvelopeSubscriberBridge<global::Paid>");
+        // ...and it reaches the container through the one-line helper, whose generic argument IS
+        // the service type. Asserting the service type here (rather than a typeof(...) at the call
+        // site) keeps the check about WHAT is registered while allowing the collapsed shape.
         await Assert
             .That(source)
             .Contains(
-                "typeof(global::PicoMediator.Abs.ISubscriber<global::PicoActor.Abs.DomainEventEnvelope>)"
+                "Reg<global::PicoMediator.Abs.ISubscriber<global::PicoActor.Abs.DomainEventEnvelope>>"
             );
 
         // ...and none of the per-type body survives.

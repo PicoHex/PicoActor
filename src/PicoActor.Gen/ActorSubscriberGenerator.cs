@@ -609,17 +609,16 @@ public sealed class ActorSubscriberGenerator : IIncrementalGenerator
         }
         sb.AppendLine();
         // One registration per DISTINCT event type, all of them naming the single generic
-        // bridge. The Type argument is written out (typeof), never built with reflection or
-        // MakeGenericType: the closed generic type must be resolvable by the AOT compiler.
-        // The bridge takes an ISvcScope (not the scope-typed factory Reg<T> wraps), so it is
-        // NOT collapsible through the same helper without changing the factory's shape.
+        // bridge — and each collapses into the SAME one-line helper the subscribers use: the
+        // bridge's factory is Func<ISvcScope, ISubscriber<DomainEventEnvelope>>, which is exactly
+        // the shape Reg<T> wraps, so the service type is its generic argument and the factory is
+        // the second argument. The closed generic is named with typeof, never built by reflection
+        // or MakeGenericType, so the AOT compiler resolves it.
         foreach (var eventType in distinctEventTypes)
         {
             sb.AppendLine(
-                "        container.Register(global::PicoDI.Abs.SvcDescriptor.Create("
-                    + "typeof(global::PicoMediator.Abs.ISubscriber<global::PicoActor.Abs.DomainEventEnvelope>), "
-                    + $"static s => new global::PicoActor.Abs.EnvelopeSubscriberBridge<{eventType}>(s), "
-                    + "global::PicoDI.Abs.SvcLifetime.Transient));"
+                "        Reg<global::PicoMediator.Abs.ISubscriber<global::PicoActor.Abs.DomainEventEnvelope>>"
+                    + $"(container, static s => new global::PicoActor.Abs.EnvelopeSubscriberBridge<{eventType}>(s));"
             );
         }
         sb.AppendLine("    }");
