@@ -50,7 +50,7 @@ PicoActor 是**消息驱动**的：一切交互都是消息。命令（`ICommand
 | 事件溯源 | ❌ Proto.Actor、Orleans 无内置 ES | ✅ Persist-then-Mutate，自动回滚 |
 | 依赖体积 | ❌ Akka.NET（8+ 包）、Orleans（10+ 包） | ✅ 1 个包——PicoActor(自带 PicoActor.Abs 与 PicoDI/PicoLog/PicoMediator 抽象包);声明领域事件订阅者时加 PicoMediator,使用容器接线时加 PicoDI |
 | DI 集成 | ❌ 绑定 Microsoft.Extensions.DI | ✅ 原生 PicoDI，零反射解析 |
-| netstandard2.0 | ⚠️ Akka.NET / Proto.Actor 仅部分支持 | ❌ 仅 net10.0(PicoMediator 运行时要求 net10.0+) |
+| netstandard2.0 | ⚠️ Akka.NET / Proto.Actor 仅部分支持 | ❌ 仅 net11.0(PicoMediator 运行时要求 net11.0+) |
 | 学习曲线 | ❌ 陡峭——监督树、集群、远程 | ✅ 极简——Actor + Event + Mailbox |
 
 ---
@@ -95,7 +95,7 @@ var rebuilt = await system.GetAsync<Counter>(counter.Id);
 
 ### PicoActor.Abs — 核心抽象
 
-目标框架 `net10.0`(PicoMediator 运行时与生成的 bridge 代码要求 net10.0+)。
+目标框架 `net11.0`(PicoMediator 运行时与生成的 bridge 代码要求 net11.0+)。
 
 | 类型 | 角色 |
 |------|------|
@@ -117,7 +117,7 @@ var rebuilt = await system.GetAsync<Counter>(counter.Id);
 
 ### PicoActor — 运行时
 
-目标框架 `net10.0`，AOT 兼容。
+目标框架 `net11.0`，AOT 兼容。
 
 | 类型 | 角色 |
 |------|------|
@@ -650,7 +650,7 @@ var system = (IActorSystem)scope.GetService(typeof(IActorSystem));
 - **事件→命令翻译是订阅者(业务层)职责**——PicoActor 只发布;命令只能经 mailbox 进入 actor。
 - 发布发生在 **persist+mutate 之后**——发布失败不影响 actor 状态(事件已落盘)。
 - 恢复静默:replay 不重复发布。
-- 框架事件(`SagaCompleted`/`SagaFailed`)与其他事件一样可类型化订阅(Abs 目标 net10.0)。
+- 框架事件(`SagaCompleted`/`SagaFailed`)与其他事件一样可类型化订阅(Abs 目标 net11.0)。
 - **自动接线任意 scope 安全**:PicoDI 2026.8.1(E1)起 Singleton 工厂使用容器内部根 scope——自动接线的 IMediator 存活至容器释放。
 - **禁止在发布路径内对发布源聚合 `AskAsync`**——源 mailbox 正忙于 flush 事件,请求会自我死锁。读模型查询应指向独立的投影 actor;对源聚合 `Send` 安全(fire-and-forget)。
 
@@ -663,7 +663,7 @@ var system = (IActorSystem)scope.GetService(typeof(IActorSystem));
 | **克制 (Restraint)** | 无分布式共识，无监督树——只有 Actor 和 Event。 |
 | **专注 (Focus)** | 每个 Actor 单线程。一次一条消息。 |
 | **优雅 (Elegance)** | Persist-then-Mutate：状态仅在持久化后变更。回滚自动完成。 |
-| **高效 (Efficiency)** | AOT 兼容、零反射、`net10.0` 抽象层。 |
+| **高效 (Efficiency)** | AOT 兼容、零反射、`net11.0` 抽象层。 |
 
 ---
 
@@ -680,10 +680,10 @@ var system = (IActorSystem)scope.GetService(typeof(IActorSystem));
 
 | 包 | 目标框架 | 描述 |
 |---------|--------|-------------|
-| [PicoActor.Abs](https://www.nuget.org/packages/PicoActor.Abs) | `net10.0` | 核心抽象：`IActor`、`IActorSystem`、`ICommand`、`IDomainEvent`、`IEventStore`、`Actor`、`EventSourcedActor`、`SagaActor`——另含订阅类型（`IDomainEventSubscriber<TEvent>`、`DomainEventEnvelope`、`ICommandSender`）与内嵌 `PicoActor.Gen` 分析器（declare-and-subscribe） |
-| [PicoActor](https://www.nuget.org/packages/PicoActor) | `net10.0` | 运行时：`ActorSystem`、`MediatorDomainEventPublisher`（信封事件流出）、PicoDI 集成（`AddPicoActor` 自动接线 IMediator + ICommandSender） |
-| [PicoActor.EventStore.InMemory](https://www.nuget.org/packages/PicoActor.EventStore.InMemory) | `net10.0` | 内存存储（`InMemoryEventStore`，v2026.9 从 `PicoActor` 移出）+ `AddPicoActorInMemoryStore()` |
-| [PicoActor.EventStore.Jsonl](https://www.nuget.org/packages/PicoActor.EventStore.Jsonl) | `net10.0` | 持久化 JSONL 事件存储：只追加、乐观并发、经 `IEventLogReader` 的仅尾部重建、原子快照 sidecar、AOT 安全（PicoJetson）——另含内嵌 `PICOSTORE001` 注册分析器 |
+| [PicoActor.Abs](https://www.nuget.org/packages/PicoActor.Abs) | `net11.0` | 核心抽象：`IActor`、`IActorSystem`、`ICommand`、`IDomainEvent`、`IEventStore`、`Actor`、`EventSourcedActor`、`SagaActor`——另含订阅类型（`IDomainEventSubscriber<TEvent>`、`DomainEventEnvelope`、`ICommandSender`）与内嵌 `PicoActor.Gen` 分析器（declare-and-subscribe） |
+| [PicoActor](https://www.nuget.org/packages/PicoActor) | `net11.0` | 运行时：`ActorSystem`、`MediatorDomainEventPublisher`（信封事件流出）、PicoDI 集成（`AddPicoActor` 自动接线 IMediator + ICommandSender） |
+| [PicoActor.EventStore.InMemory](https://www.nuget.org/packages/PicoActor.EventStore.InMemory) | `net11.0` | 内存存储（`InMemoryEventStore`，v2026.9 从 `PicoActor` 移出）+ `AddPicoActorInMemoryStore()` |
+| [PicoActor.EventStore.Jsonl](https://www.nuget.org/packages/PicoActor.EventStore.Jsonl) | `net11.0` | 持久化 JSONL 事件存储：只追加、乐观并发、经 `IEventLogReader` 的仅尾部重建、原子快照 sidecar、AOT 安全（PicoJetson）——另含内嵌 `PICOSTORE001` 注册分析器 |
 
 ---
 

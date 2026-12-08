@@ -23,7 +23,7 @@
 #
 # Build shape for THIS repo (measured, mirrors .github/workflows/release.yml):
 #   · solution file: PicoActor.slnx (there is no .sln)
-#   · Directory.Build.props/.targets: shared TFM (net10.0) + AOT tiering
+#   · Directory.Build.props/.targets: shared TFM (net11.0) + AOT tiering
 #   · packable projects: src/PicoActor.Abs, src/PicoActor
 #       - Abs embeds the PicoActor.Gen analyzer (Gen itself is IsPackable=false)
 #       - PicoActor consumes Abs from a staged feed (UseProjectReferences=false),
@@ -31,7 +31,7 @@
 #     => the release products are two .nupkg + two .snupkg, NOT a standalone
 #        exe/dll. There is therefore nothing to `dotnet publish` here.
 #   · no RuntimeIdentifier is declared anywhere: products are framework-dependent
-#     (net10.0). The host RID is printed for the record only, never stamped.
+#     (net11.0). The host RID is printed for the record only, never stamped.
 #
 # In-repo writes: only the SDK's gitignored bin/obj intermediates (the same files
 # any `dotnet build` here produces). Every package lands in OUT, and the script

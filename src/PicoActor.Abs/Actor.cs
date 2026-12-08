@@ -560,7 +560,7 @@ public abstract class Actor : IActor, IAsyncDisposable
         // this thread reaches Cancel(), which then throws ObjectDisposedException and is swallowed —
         // leaving a stopped actor whose StopToken never fires, so a snapshot writer (or any async
         // work started with StopToken) waits forever. Observable on .NET 11 under load
-        // (SnapshotWrite_ReceivesTheActorsStopToken went red on linux-arm64/net11.0, green on net10.0).
+        // (SnapshotWrite_ReceivesTheActorsStopToken went red on linux-arm64/net11.0).
         // Cancelling first makes the signal unlosable: Cancel() cannot be pre-empted by a disposal it
         // itself is not racing with, and the mailbox close below does not depend on the CTS at all.
         try

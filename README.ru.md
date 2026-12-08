@@ -53,7 +53,7 @@ Event Sourcing Actors следуют **Persist-then-Mutate** (Сначала с�
 | Event Sourcing | ❌ Proto.Actor, Orleans без встроенного ES | ✅ Persist-then-Mutate, автоматический откат |
 | Размер зависимостей | ❌ Akka.NET (8+ пакетов), Orleans (10+ пакетов) | ✅ 1 пакет — PicoActor (включает PicoActor.Abs и абстракции PicoDI/PicoLog/PicoMediator); PicoMediator — для подписчиков, PicoDI — для контейнера |
 | Интеграция DI | ❌ Привязан к Microsoft.Extensions.DI | ✅ Нативный PicoDI, разрешение без рефлексии |
-| netstandard2.0 | ⚠️ Частичная поддержка в Akka.NET / Proto.Actor | ❌ Только net10.0 (среда PicoMediator требует net10.0+) |
+| netstandard2.0 | ⚠️ Частичная поддержка в Akka.NET / Proto.Actor | ❌ Только net11.0 (среда PicoMediator требует net11.0+) |
 | Кривая обучения | ❌ Крутая — деревья супервизии, кластеризация, remoting | ✅ Минимальная — Actor + Event + Mailbox |
 
 ---
@@ -98,7 +98,7 @@ var rebuilt = await system.GetAsync<Counter>(counter.Id);
 
 ### PicoActor.Abs — Основные абстракции
 
-Цель `net10.0` (среда PicoMediator и сгенерированный bridge-код требуют net10.0+).
+Цель `net11.0` (среда PicoMediator и сгенерированный bridge-код требуют net11.0+).
 
 | Тип | Роль |
 |------|------|
@@ -120,7 +120,7 @@ var rebuilt = await system.GetAsync<Counter>(counter.Id);
 
 ### PicoActor — Среда выполнения
 
-Цель `net10.0`, AOT-совместим.
+Цель `net11.0`, AOT-совместим.
 
 | Тип | Роль |
 |------|------|
@@ -714,7 +714,7 @@ var system = (IActorSystem)scope.GetService(typeof(IActorSystem));
 - **Перевод событие→команда — обязанность подписчика (бизнес-слоя)** — PicoActor только публикует; команды входят в акторы исключительно через mailbox.
 - Публикация происходит **после persist+mutate** — сбой публикации не повреждает состояние актора (события уже долговечны).
 - Восстановление молчаливо: replay не публикует повторно.
-- События фреймворка (`SagaCompleted`/`SagaFailed`) можно типизированно подписать, как и любые другие события (Abs нацелен на net10.0).
+- События фреймворка (`SagaCompleted`/`SagaFailed`) можно типизированно подписать, как и любые другие события (Abs нацелен на net11.0).
 - **Автоподключение безопасно из любого scope**: с PicoDI 2026.8.1 (E1) фабрики синглтонов используют внутренний корневой scope контейнера — автоматически подключённый IMediator живёт до освобождения контейнера.
 - **Никогда не вызывайте `AskAsync` к публикующему агрегату из его собственного пути публикации** — исходный почтовый ящик занят сбросом события; запрос самозаблокируется. Запрашивайте read-проекции (отдельные акторы); `Send` к исходному агрегату безопасен (fire-and-forget).
 
@@ -727,7 +727,7 @@ var system = (IActorSystem)scope.GetService(typeof(IActorSystem));
 | **克制 (Restraint / Сдержанность)** | Без распределённого консенсуса, без деревьев супервизии — только Actors и Events. |
 | **专注 (Focus / Сосредоточенность)** | Однопоточность на актор. Одно сообщение за раз. |
 | **优雅 (Elegance / Элегантность)** | Persist-then-Mutate: состояние меняется только после сохранения. Откат автоматический. |
-| **高效 (Efficiency / Эффективность)** | AOT-совместимость, ноль рефлексии, абстракции `net10.0`. |
+| **高效 (Efficiency / Эффективность)** | AOT-совместимость, ноль рефлексии, абстракции `net11.0`. |
 
 ---
 
@@ -744,10 +744,10 @@ var system = (IActorSystem)scope.GetService(typeof(IActorSystem));
 
 | Пакет | Цель | Описание |
 |---------|--------|-------------|
-| [PicoActor.Abs](https://www.nuget.org/packages/PicoActor.Abs) | `net10.0` | Основные абстракции: `IActor`, `IActorSystem`, `ICommand`, `IDomainEvent`, `IEventStore`, `Actor`, `EventSourcedActor`, `SagaActor` — плюс типы подписки (`IDomainEventSubscriber<TEvent>`, `DomainEventEnvelope`, `ICommandSender`) и встроенный анализатор `PicoActor.Gen` (declare-and-subscribe) |
-| [PicoActor](https://www.nuget.org/packages/PicoActor) | `net10.0` | Среда выполнения: `ActorSystem`, `MediatorDomainEventPublisher` (исходящие события-конверты), интеграция PicoDI (`AddPicoActor` автоматически подключает IMediator + ICommandSender) |
-| [PicoActor.EventStore.InMemory](https://www.nuget.org/packages/PicoActor.EventStore.InMemory) | `net10.0` | Хранилище в памяти (`InMemoryEventStore`, вынесено из `PicoActor` в v2026.9) + `AddPicoActorInMemoryStore()` |
-| [PicoActor.EventStore.Jsonl](https://www.nuget.org/packages/PicoActor.EventStore.Jsonl) | `net10.0` | Долговременное хранилище событий JSONL: только-дописывание, оптимистичная конкурентность, перестройка только хвоста через `IEventLogReader`, атомарные sidecar-снимки, безопасность для AOT (PicoJetson) — плюс встроенный анализатор регистрации `PICOSTORE001` |
+| [PicoActor.Abs](https://www.nuget.org/packages/PicoActor.Abs) | `net11.0` | Основные абстракции: `IActor`, `IActorSystem`, `ICommand`, `IDomainEvent`, `IEventStore`, `Actor`, `EventSourcedActor`, `SagaActor` — плюс типы подписки (`IDomainEventSubscriber<TEvent>`, `DomainEventEnvelope`, `ICommandSender`) и встроенный анализатор `PicoActor.Gen` (declare-and-subscribe) |
+| [PicoActor](https://www.nuget.org/packages/PicoActor) | `net11.0` | Среда выполнения: `ActorSystem`, `MediatorDomainEventPublisher` (исходящие события-конверты), интеграция PicoDI (`AddPicoActor` автоматически подключает IMediator + ICommandSender) |
+| [PicoActor.EventStore.InMemory](https://www.nuget.org/packages/PicoActor.EventStore.InMemory) | `net11.0` | Хранилище в памяти (`InMemoryEventStore`, вынесено из `PicoActor` в v2026.9) + `AddPicoActorInMemoryStore()` |
+| [PicoActor.EventStore.Jsonl](https://www.nuget.org/packages/PicoActor.EventStore.Jsonl) | `net11.0` | Долговременное хранилище событий JSONL: только-дописывание, оптимистичная конкурентность, перестройка только хвоста через `IEventLogReader`, атомарные sidecar-снимки, безопасность для AOT (PicoJetson) — плюс встроенный анализатор регистрации `PICOSTORE001` |
 
 ---
 

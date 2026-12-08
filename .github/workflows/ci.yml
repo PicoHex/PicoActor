@@ -101,13 +101,13 @@ jobs:
       #
       # This restore is deliberately RID-NEUTRAL and must stay that way: PublishAot
       # would otherwise have the SDK infer the host publish RID at restore time and
-      # bake a "net10.0/<host-rid>" group into the lock file beside each project
+      # bake a "net11.0/<host-rid>" group into the lock file beside each project
       # (UseDefaultPublishRuntimeIdentifier=false in Directory.Build.props). Nothing is
       # committed any more, so a RID group can no longer reach a review, but neutrality
       # is what keeps this restore comparable with a restore on any other machine.
       # Consequence: NO RID-specific assets are produced here, so the AOT publish below
       # must not use the no-restore flag — it would fail with NETSDK1047 (no target for
-      # net10.0/<rid>).
+      # net11.0/<rid>).
       - name: Restore
         run: dotnet restore PicoActor.slnx -p:UseProjectReferences=true
 
@@ -154,7 +154,7 @@ jobs:
       # via the netstandard2.0 guard block and TreatAsLocalProperty.
       #
       # The restore above is RID-neutral, so this publish restores ITS OWN RID
-      # (no no-restore flag — the net10.0/<rid> target does not exist yet and
+      # (no no-restore flag — the net11.0/<rid> target does not exist yet and
       # publishing would fail with NETSDK1047). Same shape as the PicoNode / PicoSerDe /
       # PicoAgent AOT steps.
       #
@@ -162,18 +162,18 @@ jobs:
       # packages.lock.json (it does not accumulate RIDs), which is now simply what a
       # local record looks like: the file is not compared against anything. It stays on
       # the runner because .gitignore keeps it out of the tree, so no commit can carry a
-      # `net10.0/<rid>` group.
+      # `net11.0/<rid>` group.
       #
-      # -f net10.0 is REQUIRED, not cosmetic: the sample is multi-targeted
-      # (net10.0;net11.0), and `dotnet publish` on a multi-targeted project without
-      # an explicit framework fails with NETSDK1129 "the project does not have a
-      # single target framework". Pinning the framework also keeps the published
-      # artifact byte-identical to the pre-multi-target one (net10.0 AOT), so the
-      # native smoke run below still validates the same code path.
+      # -f net11.0 names the framework explicitly. The sample is single-targeted
+      # (net11.0), so the flag is no longer REQUIRED — `dotnet publish` on a
+      # multi-targeted project without an explicit framework fails with NETSDK1129
+      # "the project does not have a single target framework", which is the trap it
+      # used to guard against. Keeping it pins the published artifact to the AOT
+      # code path the native smoke run below validates.
       - name: AOT publish (Counter sample)
         run: >
           dotnet publish samples/PicoActor.Sample/PicoActor.Sample.csproj
-          -f net10.0
+          -f net11.0
           -c Release -r ${{ matrix.rid }}
           --self-contained
           -o publish/${{ matrix.rid }}

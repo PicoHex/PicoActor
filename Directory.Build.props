@@ -83,7 +83,7 @@
          PublishRuntimeIdentifier = $(NETCoreSdkPortableRuntimeIdentifier)
 
        and append it to RuntimeIdentifiers so the publish-time runtime pack gets a
-       restore. That single inference baked a "net10.0/win-x64" dependency group into
+       restore. That single inference baked a "net11.0/win-x64" dependency group into
        this repo's lock files (local records, never committed): the lock then recorded
        whichever host last refreshed it. CI is a five RID matrix, so a lock generated
        on win-x64 failed locked restore on the linux/osx legs and the other way round,
@@ -100,7 +100,7 @@
        instead of silently baking the host RID into a committed lock.
 
        Consequence for CI: because the solution restore is RID-neutral, a publish step
-       must NOT use the no-restore flag — the assets for net10.0/<rid> are not there and
+       must NOT use the no-restore flag — the assets for net11.0/<rid> are not there and
        it would fail with NETSDK1047. Each publish carries its own -r and restores that
        RID first. (That RID restore does rewrite the lock file beside the project, on
        the runner exactly as on a developer machine, but the file is not tracked:

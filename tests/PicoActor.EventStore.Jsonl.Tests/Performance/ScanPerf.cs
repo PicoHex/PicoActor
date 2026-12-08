@@ -11,7 +11,7 @@ namespace PicoActor.EventStore.Jsonl.Tests;
 /// offsets, agree exactly — a 4× scan that counts a different number of lines is not a faster scan.
 /// </para>
 /// <code>
-/// dotnet test --project tests/PicoActor.EventStore.Jsonl.Tests/PicoActor.EventStore.Jsonl.Tests.csproj -c Release -f net10.0 -- --treenode-filter "/*/*/ScanPerf/*"
+/// dotnet test --project tests/PicoActor.EventStore.Jsonl.Tests/PicoActor.EventStore.Jsonl.Tests.csproj -c Release -f net11.0 -- --treenode-filter "/*/*/ScanPerf/*"
 /// </code>
 /// </summary>
 public sealed class ScanPerf

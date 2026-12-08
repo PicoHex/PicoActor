@@ -52,7 +52,7 @@ Event Sourcing Actor는 **Persist-then-Mutate**(영속화 후 변경)를 따릅�
 | Event Sourcing | ❌ Proto.Actor, Orleans는 ES 미내장 | ✅ Persist-then-Mutate, 자동 롤백 |
 | 의존성 크기 | ❌ Akka.NET(8+ 패키지), Orleans(10+ 패키지) | ✅ 패키지 1개 — PicoActor(PicoActor.Abs 및 PicoDI/PicoLog/PicoMediator 추상 포함); 구독자를 선언할 때 PicoMediator, 컨테이너 배선 시 PicoDI 추가 |
 | DI 통합 | ❌ Microsoft.Extensions.DI에 종속 | ✅ 네이티브 PicoDI, 제로 리플렉션 |
-| netstandard2.0 | ⚠️ Akka.NET / Proto.Actor 일부만 지원 | ❌ net10.0 전용(PicoMediator 런타임은 net10.0+ 필요) |
+| netstandard2.0 | ⚠️ Akka.NET / Proto.Actor 일부만 지원 | ❌ net11.0 전용(PicoMediator 런타임은 net11.0+ 필요) |
 | 학습 곡선 | ❌ 가파름——감독 트리, 클러스터링, 리모팅 | ✅ 최소——Actor + Event + Mailbox |
 
 ---
@@ -97,7 +97,7 @@ var rebuilt = await system.GetAsync<Counter>(counter.Id);
 
 ### PicoActor.Abs — 핵심 추상화
 
-`net10.0` 타겟(PicoMediator 런타임과 생성된 bridge 코드는 net10.0+ 필요).
+`net11.0` 타겟(PicoMediator 런타임과 생성된 bridge 코드는 net11.0+ 필요).
 
 | 타입 | 역할 |
 |------|------|
@@ -119,7 +119,7 @@ var rebuilt = await system.GetAsync<Counter>(counter.Id);
 
 ### PicoActor — 런타임
 
-`net10.0` 타겟, AOT 호환.
+`net11.0` 타겟, AOT 호환.
 
 | 타입 | 역할 |
 |------|------|
@@ -690,7 +690,7 @@ var system = (IActorSystem)scope.GetService(typeof(IActorSystem));
 - **이벤트→명령 변환은 구독자(비즈니스 계층)의 책임**——PicoActor는 발행만;명령은 mailbox로만 actor에 진입합니다.
 - 발행은 **persist+mutate 이후**——발행 실패는 actor 상태에 영향을 주지 않습니다(이벤트는 이미 영속화됨).
 - 복구는 조용함:replay는 재발행하지 않습니다.
-- 프레임워크 이벤트(`SagaCompleted`/`SagaFailed`)는 다른 이벤트와 마찬가지로 형식화 구독 가능(Abs는 net10.0 대상).
+- 프레임워크 이벤트(`SagaCompleted`/`SagaFailed`)는 다른 이벤트와 마찬가지로 형식화 구독 가능(Abs는 net11.0 대상).
 - **자동 배선은 임의 scope에서 안전**:PicoDI 2026.8.1(E1)부터 Singleton 팩토리는 컨테이너 내부 루트 scope를 사용——자동 배선된 IMediator는 컨테이너 해제까지 생존합니다.
 - **발행 중인 애그리거트에 자신의 발행 경로에서 `AskAsync`를 호출하지 마세요**——소스 mailbox가 이벤트 flush로 바쁘므로 요청이 자기 교착(self-deadlock)됩니다. 읽기 측 투영(별도 actor)을 조회하세요;소스 애그리거트로의 `Send`는 안전합니다(발사 후 망각).
 
@@ -703,7 +703,7 @@ var system = (IActorSystem)scope.GetService(typeof(IActorSystem));
 | **克制 (Restraint / 절제)** | 분산 합의 없음, 감독 트리 없음——Actor와 Event만. |
 | **专注 (Focus / 집중)** | Actor당 단일 스레드. 한 번에 하나의 메시지. |
 | **优雅 (Elegance / 우아함)** | Persist-then-Mutate: 영속화 후에만 상태 변경. 롤백 자동. |
-| **高效 (Efficiency / 효율)** | AOT 호환, 제로 리플렉션, `net10.0` 추상화. |
+| **高效 (Efficiency / 효율)** | AOT 호환, 제로 리플렉션, `net11.0` 추상화. |
 
 ---
 
@@ -720,10 +720,10 @@ var system = (IActorSystem)scope.GetService(typeof(IActorSystem));
 
 | 패키지 | 타겟 | 설명 |
 |---------|--------|-------------|
-| [PicoActor.Abs](https://www.nuget.org/packages/PicoActor.Abs) | `net10.0` | 핵심 추상화: `IActor`, `IActorSystem`, `ICommand`, `IDomainEvent`, `IEventStore`, `Actor`, `EventSourcedActor`, `SagaActor` — 추가로 구독 타입(`IDomainEventSubscriber<TEvent>`, `DomainEventEnvelope`, `ICommandSender`)과 내장 `PicoActor.Gen` 분석기(declare-and-subscribe) |
-| [PicoActor](https://www.nuget.org/packages/PicoActor) | `net10.0` | 런타임: `ActorSystem`, `MediatorDomainEventPublisher`(엔벨로프 이벤트 유출), PicoDI 통합(`AddPicoActor`가 IMediator + ICommandSender 자동 연결) |
-| [PicoActor.EventStore.InMemory](https://www.nuget.org/packages/PicoActor.EventStore.InMemory) | `net10.0` | 인메모리 저장소(`InMemoryEventStore`, v2026.9에서 `PicoActor` 밖으로 이동) + `AddPicoActorInMemoryStore()` |
-| [PicoActor.EventStore.Jsonl](https://www.nuget.org/packages/PicoActor.EventStore.Jsonl) | `net10.0` | 영속 JSONL 이벤트 저장소: 추가 전용, 낙관적 동시성, `IEventLogReader`를 통한 꼬리만 재구성, 원자적 스냅샷 sidecar, AOT 안전(PicoJetson) — 내장 `PICOSTORE001` 등록 분석기 포함 |
+| [PicoActor.Abs](https://www.nuget.org/packages/PicoActor.Abs) | `net11.0` | 핵심 추상화: `IActor`, `IActorSystem`, `ICommand`, `IDomainEvent`, `IEventStore`, `Actor`, `EventSourcedActor`, `SagaActor` — 추가로 구독 타입(`IDomainEventSubscriber<TEvent>`, `DomainEventEnvelope`, `ICommandSender`)과 내장 `PicoActor.Gen` 분석기(declare-and-subscribe) |
+| [PicoActor](https://www.nuget.org/packages/PicoActor) | `net11.0` | 런타임: `ActorSystem`, `MediatorDomainEventPublisher`(엔벨로프 이벤트 유출), PicoDI 통합(`AddPicoActor`가 IMediator + ICommandSender 자동 연결) |
+| [PicoActor.EventStore.InMemory](https://www.nuget.org/packages/PicoActor.EventStore.InMemory) | `net11.0` | 인메모리 저장소(`InMemoryEventStore`, v2026.9에서 `PicoActor` 밖으로 이동) + `AddPicoActorInMemoryStore()` |
+| [PicoActor.EventStore.Jsonl](https://www.nuget.org/packages/PicoActor.EventStore.Jsonl) | `net11.0` | 영속 JSONL 이벤트 저장소: 추가 전용, 낙관적 동시성, `IEventLogReader`를 통한 꼬리만 재구성, 원자적 스냅샷 sidecar, AOT 안전(PicoJetson) — 내장 `PICOSTORE001` 등록 분석기 포함 |
 
 ---
 
