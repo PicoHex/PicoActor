@@ -170,12 +170,22 @@ jobs:
       # "the project does not have a single target framework", which is the trap it
       # used to guard against. Keeping it pins the published artifact to the AOT
       # code path the native smoke run below validates.
+      # IL warnings are ERRORS here. Without this the step exits 0 while ILC prints
+      # `warning IL3053` (measured on PicoDI 2026.11.5: rc=0 with 1 IL warning), so a
+      # dependency that loses AOT safety ships green. The list is pinned to the two codes
+      # a consumer can actually see — IL3053 is the aggregate a consumer gets by default,
+      # IL3050 only appears with TrimmerSingleWarn=false — rather than treating every
+      # warning as an error, which the SDK/NuGet would also trip on.
+      #
+      # `%3B` is MSBuild's escaped `;`: a bare one is parsed as the next property switch
+      # (MSB1006). Verified both ways — 2026.11.5 ⇒ rc=1 `error IL3053`, 2026.11.6 ⇒ rc=0.
       - name: AOT publish (Counter sample)
         run: >
           dotnet publish samples/PicoActor.Sample/PicoActor.Sample.csproj
           -f net11.0
           -c Release -r ${{ matrix.rid }}
           --self-contained
+          -p:WarningsAsErrors=IL3050%3BIL3053
           -o publish/${{ matrix.rid }}
 
       # The managed test runs above never touch the AOT artifact: `dotnet test` is a JIT

@@ -60,6 +60,33 @@ jobs:
           rm -rf artifacts/nupkg
           mkdir -p artifacts/nupkg
 
+      # A GATE ON THE RELEASE PATH, not only on main. CI and the tag run different
+      # workflows: a release that packs without ever publishing an AOT artifact ships
+      # whatever ILC warned about, and the consumer finds out. That is not hypothetical —
+      # an upstream dependency shipped a version carrying IL3050 because its release ran
+      # tests only. This step fails on AOT analysis warnings AND runs the sample, so a
+      # registration ILC trimmed away fails here rather than in a consumer app.
+      #
+      # Placed after the local feed exists (restore needs the `local` source to resolve)
+      # and before the pack steps, so the feed is still empty here and the sample restores
+      # from nuget.org exactly as a consumer would.
+      #
+      # `%3B` is MSBuild's escaped `;`; a bare one is read as the next property switch
+      # (MSB1006). The two codes are what a consumer sees: IL3053 is the default aggregate,
+      # IL3050 only surfaces with TrimmerSingleWarn=false.
+      - name: AOT gate (IL warnings are errors)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y clang zlib1g-dev
+          dotnet publish samples/PicoActor.Sample/PicoActor.Sample.csproj \
+            -f net11.0 -c Release -r linux-x64 --self-contained \
+            -p:WarningsAsErrors=IL3050%3BIL3053 \
+            -o publish/linux-x64
+          ./publish/linux-x64/PicoActor.Sample | tee /tmp/aot-gate.log
+          grep -q "=== Done ===" /tmp/aot-gate.log
+
       - name: Pack PicoActor.Abs
         run: >
           dotnet pack src/PicoActor.Abs/PicoActor.Abs.csproj
