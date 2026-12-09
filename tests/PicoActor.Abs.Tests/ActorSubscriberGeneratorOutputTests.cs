@@ -172,9 +172,7 @@ public sealed class ActorSubscriberGeneratorOutputTests
 
         // The single library type is named, per event type, as a CLOSED generic argument — a
         // compile-time type, never a reflected one (no MakeGenericType: AOT stays safe)...
-        await Assert
-            .That(source)
-            .Contains("RegisterSubscriberBridge<global::Paid>(container)");
+        await Assert.That(source).Contains("RegisterSubscriberBridge<global::Paid>(container)");
         // ...and it reaches the container through the package's public entry point, which does the
         // registration itself (the bridge is internal, so generated code cannot name it). The
         // assertion is about WHAT is registered — one bridge per event type — not about the
