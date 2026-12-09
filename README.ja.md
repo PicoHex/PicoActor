@@ -680,7 +680,11 @@ var system = (IActorSystem)scope.GetService(typeof(IActorSystem));
 // カスタム publisher の明示的配線:AddPicoActor(IPublisher)(インスタンスは Build() 前に必要)。
 ```
 
-> **必要なパッケージ:** `PicoActor`(`PicoActor.Abs` と `PicoDI.Abs`/`PicoLog.Abs`/`PicoMediator.Abs`/`PicoMediator` を同梱)に加えて、ストアのパッケージが 1 つ必要です——インメモリなら `PicoActor.EventStore.InMemory`(`AddPicoActorInMemoryStore()` で登録)、永続化なら `PicoActor.EventStore.Jsonl`(PicoJetson を同梱)。`IDomainEventSubscriber<TEvent>` を宣言する場合の追加パッケージはありません。`PicoMediator` は `PicoActor` の依存パッケージとして同梱されます(生成されるブリッジは同パッケージの `MediatorAutoSubscriptionRegistry` を呼び出します)。コンテナ配線(`SvcContainer`、`AddPicoMediator`)を使う場合は `PicoDI` と `PicoMediator.DI` を追加します。
+> **必要なパッケージ:** `PicoActor`(`PicoActor.Abs` と `PicoDI.Abs`/`PicoLog.Abs`/`PicoMediator.Abs`/`PicoMediator` を同梱)に加えて、ストアのパッケージが 1 つ必要です——インメモリなら `PicoActor.EventStore.InMemory`(`AddPicoActorInMemoryStore()` で登録)、永続化なら `PicoActor.EventStore.Jsonl`(PicoJetson を同梱)。`IDomainEventSubscriber<TEvent>` を宣言する場合の追加パッケージはありません。`PicoMediator` は `PicoActor` の依存パッケージとして同梱されます(生成される登録は `EnvelopeSubscriberBridges.RegisterSubscriberBridge<TEvent>` を経由し、同パッケージの `MediatorAutoSubscriptionRegistry` を呼び出します)。コンテナ配線(`SvcContainer`、`AddPicoMediator`)を使う場合は `PicoDI` と `PicoMediator.DI` を追加します。
+
+**ターゲットフレームワークの下限は `net11.0` で、これは依存パッケージによって強制されます(私たちではありません)。** `PicoMediator.Abs`、`PicoDI`、`PicoLog.Abs` は **`2026.11.3`** から、`PicoJetson` は **`2026.18.0`** から `net11.0` のみを出荷します。`net10.0` を対象にしたままのプロジェクトは `restore` が **`NU1202`** で失敗します——パッケージにそのアセットがないためで、`<NoWarn>` で覆い隠せる話ではありません。
+
+**`EventDispatcher_*` を名指しする `CS0436` が出た場合:** それは `PicoMediator.Gen` がアセンブリごとに 1 つの dispatcher を生成しているためです。ライブラリが自身のテストプロジェクトに `InternalsVisibleTo` を宣言し、両者の間でイベント型を共有していると、名前の衝突が起きます。これは **`PicoMediator 2026.11.5`** で修正済みです(型名にアセンブリのサフィックスが付くようになりました)。したがって、アップグレードしたうえで**抑制を削除**してください——修正後も残した `NoWarn` は「生成器が古い」というシグナルを隠してしまいます。帰属は警告コードではなく、警告中の**型名のプレフィックス**で判断してください:`EventDispatcher_*` だけがその生成器のものです。
 
 > **ローカル開発(ProjectReference):** analyzer は ProjectReference チェーンを伝播しません——プロジェクト消費者は `PicoActor.Gen` への直接参照が必要です(`<ProjectReference Include="..\src\PicoActor.Gen\PicoActor.Gen.csproj" OutputItemType="Analyzer" />`、`tests/PicoActor.Tests` をミラー)。NuGet 消費者は `PicoActor.Abs` パッケージの `buildTransitive` props 経由で生成器を自動取得——追加参照不要。
 

@@ -635,7 +635,11 @@ var system = (IActorSystem)scope.GetService(typeof(IActorSystem));
 // 自定义 publisher 显式接线:AddPicoActor(IPublisher)(实例需在 Build() 前可用)。
 ```
 
-> **必需包:** 需要添加的只有 `PicoActor`(自带 `PicoActor.Abs` 与 `PicoDI.Abs`/`PicoLog.Abs`/`PicoMediator.Abs`/`PicoMediator` 抽象)。声明 `IDomainEventSubscriber<TEvent>` 处理器无需额外加包——`PicoMediator` 本身就是 `PicoActor` 的依赖(生成的桥代码调用它的 `MediatorAutoSubscriptionRegistry`);使用容器接线(`SvcContainer`、`AddPicoMediator`)时需再加 `PicoDI` 与 `PicoMediator.DI`。
+> **必需包:** 需要添加的只有 `PicoActor`(自带 `PicoActor.Abs` 与 `PicoDI.Abs`/`PicoLog.Abs`/`PicoMediator.Abs`/`PicoMediator` 抽象)。声明 `IDomainEventSubscriber<TEvent>` 处理器无需额外加包——`PicoMediator` 本身就是 `PicoActor` 的依赖(生成的注册通过 `EnvelopeSubscriberBridges.RegisterSubscriberBridge<TEvent>` 进行,后者调用它的 `MediatorAutoSubscriptionRegistry`);使用容器接线(`SvcContainer`、`AddPicoMediator`)时需再加 `PicoDI` 与 `PicoMediator.DI`。
+
+**目标框架下限是 `net11.0`,而且它由依赖强制,不是由我们强制。** `PicoMediator.Abs`、`PicoDI` 与 `PicoLog.Abs` 从 **`2026.11.3`** 起才提供 `net11.0`,`PicoJetson` 则从 **`2026.18.0`** 起。仍以 `net10.0` 为目标的项目在 `restore` 时会失败并报 **`NU1202`**——这些包没有对应的资产,所以这不是 `<NoWarn>` 能糊过去的事。
+
+**如果你看到点名 `EventDispatcher_*` 的 `CS0436`:** 那是 `PicoMediator.Gen` 为每个程序集生成一个 dispatcher;某个库对自己的测试项目声明了 `InternalsVisibleTo`,又在两者之间共享同一个事件类型,于是发生命名冲突。该问题已在 **`PicoMediator 2026.11.5`** 中修复(类型名现在带上程序集后缀),所以请升级,然后**删掉那条抑制**——修复之后仍留着的 `NoWarn` 会掩盖“生成器落后”这个信号。判断归属要看警告里的**类型名前缀**,而不是警告代码:只有 `EventDispatcher_*` 属于那个生成器。
 
 > **本地开发(ProjectReference):** analyzer 不随 ProjectReference 链传递——工程消费者需直接引用 `PicoActor.Gen`(`<ProjectReference Include="..\src\PicoActor.Gen\PicoActor.Gen.csproj" OutputItemType="Analyzer" />`,镜像 `tests/PicoActor.Tests`)。NuGet 消费者经 `PicoActor.Abs` 包的 `buildTransitive` props 自动注入生成器,无需额外引用。
 

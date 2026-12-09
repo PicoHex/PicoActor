@@ -819,8 +819,20 @@ Notes:
 |------|-----------------|
 | Actors + event sourcing, in-memory | `PicoActor` (`PicoActor.Abs`, `PicoDI.Abs`, `PicoLog.Abs`, `PicoMediator.Abs`, `PicoMediator` come with it) + `PicoActor.EventStore.InMemory` (with PicoDI: `AddPicoActorInMemoryStore()`) |
 | Durable event streams | + `PicoActor.EventStore.Jsonl` (`PicoJetson` comes with it) |
-| Declaring `IDomainEventSubscriber<TEvent>` handlers | nothing extra — `PicoMediator` is a dependency of `PicoActor` (the generated bridge calls its `MediatorAutoSubscriptionRegistry`) |
+| Declaring `IDomainEventSubscriber<TEvent>` handlers | nothing extra — `PicoMediator` is a dependency of `PicoActor` (the generated registrations go through `EnvelopeSubscriberBridges.RegisterSubscriberBridge<TEvent>`, which calls its `MediatorAutoSubscriptionRegistry`) |
 | PicoDI wiring / event outflow (`SvcContainer`, `AddPicoMediator`) | + `PicoDI`, `PicoMediator.DI` |
+
+**Target framework floor: `net11.0`, and it is enforced by the dependencies, not by us.** `PicoMediator.Abs`,
+`PicoDI` and `PicoLog.Abs` ship `net11.0` only from **`2026.11.3`**, and `PicoJetson` from **`2026.18.0`**. A
+project still targeting `net10.0` fails `restore` with **`NU1202`** — the packages have no asset for it, so this
+is not something a `<NoWarn>` can paper over.
+
+**If you see `CS0436` naming `EventDispatcher_*`:** that is `PicoMediator.Gen` emitting one dispatcher per
+assembly; a library that declares `InternalsVisibleTo` on its test project and shares an event type between them
+gets a name collision. It is fixed in **`PicoMediator 2026.11.5`** (the type name now carries the assembly
+suffix), so upgrade and then **delete the suppression** — a `NoWarn` kept past the fix hides the signal that the
+generator is behind. Judge ownership by the **type-name prefix** in the warning, not by the warning code: only
+`EventDispatcher_*` belongs to that generator.
 
 ---
 

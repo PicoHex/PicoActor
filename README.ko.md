@@ -675,7 +675,11 @@ var system = (IActorSystem)scope.GetService(typeof(IActorSystem));
 // 사용자 지정 publisher 명시적 배선:AddPicoActor(IPublisher)(인스턴스는 Build() 전에 필요).
 ```
 
-> **필수 패키지:** `PicoActor`(`PicoActor.Abs`와 `PicoDI.Abs`/`PicoLog.Abs`/`PicoMediator.Abs`/`PicoMediator` 포함)에 더해 저장소 패키지 하나가 필요합니다 — 인메모리라면 `PicoActor.EventStore.InMemory`(`AddPicoActorInMemoryStore()`로 등록), 영속화라면 `PicoActor.EventStore.Jsonl`(PicoJetson 포함). `IDomainEventSubscriber<TEvent>`를 선언할 때 추가로 필요한 패키지는 없습니다. `PicoMediator`는 `PicoActor`의 종속성으로 함께 제공됩니다(생성된 브리지가 해당 패키지의 `MediatorAutoSubscriptionRegistry`를 호출합니다). 컨테이너 배선(`SvcContainer`, `AddPicoMediator`)을 사용할 때는 `PicoDI`와 `PicoMediator.DI`를 추가합니다.
+> **필수 패키지:** `PicoActor`(`PicoActor.Abs`와 `PicoDI.Abs`/`PicoLog.Abs`/`PicoMediator.Abs`/`PicoMediator` 포함)에 더해 저장소 패키지 하나가 필요합니다 — 인메모리라면 `PicoActor.EventStore.InMemory`(`AddPicoActorInMemoryStore()`로 등록), 영속화라면 `PicoActor.EventStore.Jsonl`(PicoJetson 포함). `IDomainEventSubscriber<TEvent>`를 선언할 때 추가로 필요한 패키지는 없습니다. `PicoMediator`는 `PicoActor`의 종속성으로 함께 제공됩니다(생성된 등록은 `EnvelopeSubscriberBridges.RegisterSubscriberBridge<TEvent>`를 거치며, 해당 패키지의 `MediatorAutoSubscriptionRegistry`를 호출합니다). 컨테이너 배선(`SvcContainer`, `AddPicoMediator`)을 사용할 때는 `PicoDI`와 `PicoMediator.DI`를 추가합니다.
+
+**대상 프레임워크 하한은 `net11.0`이며, 이는 우리가 아니라 종속성에 의해 강제됩니다.** `PicoMediator.Abs`, `PicoDI`, `PicoLog.Abs`는 **`2026.11.3`**부터, `PicoJetson`은 **`2026.18.0`**부터 `net11.0`만 제공합니다. 여전히 `net10.0`을 대상으로 하는 프로젝트는 `restore`가 **`NU1202`**로 실패합니다 — 패키지에 해당 자산이 없기 때문이며, `<NoWarn>`으로 덮을 수 있는 문제가 아닙니다.
+
+**`EventDispatcher_*`를 지목하는 `CS0436`이 보인다면:** 그것은 `PicoMediator.Gen`이 어셈블리마다 dispatcher 하나를 생성하기 때문입니다. 라이브러리가 자신의 테스트 프로젝트에 `InternalsVisibleTo`를 선언하고 둘 사이에서 이벤트 타입을 공유하면 이름 충돌이 발생합니다. 이 문제는 **`PicoMediator 2026.11.5`**에서 수정되었습니다(이제 타입 이름에 어셈블리 접미사가 붙습니다). 그러니 업그레이드한 뒤 **억제를 삭제**하세요 — 수정 이후까지 남겨 둔 `NoWarn`은 생성기가 뒤처졌다는 신호를 가립니다. 소유권은 경고 코드가 아니라 경고에 나온 **타입 이름 접두사**로 판단하세요: `EventDispatcher_*`만 그 생성기의 것입니다.
 
 > **로컬 개발(ProjectReference):** analyzer는 ProjectReference 체인을 통해 전파되지 않습니다——프로젝트 소비자는 `PicoActor.Gen`을 직접 참조해야 합니다(`<ProjectReference Include="..\src\PicoActor.Gen\PicoActor.Gen.csproj" OutputItemType="Analyzer" />`, `tests/PicoActor.Tests` 미러). NuGet 소비자는 `PicoActor.Abs` 패키지의 `buildTransitive` props를 통해 생성기를 자동으로 받습니다——추가 참조 불필요.
 
