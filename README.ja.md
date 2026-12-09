@@ -686,6 +686,14 @@ var system = (IActorSystem)scope.GetService(typeof(IActorSystem));
 
 イベントは persist+mutate の後にエンベロープとして PicoMediator を経由して流出します;replay は決して公開しません。ハンドラー失敗はアクターに影響しません(ハンドラー単位の分離)。イベント→コマンド→イベントの翻訳ループは意図された使い方です——ハンドラーを冪等かつ有界に保ってください。
 
+> **サブスクライバのブリッジを手で配線するとは、パッケージが用意した入口を呼ぶことです。** `DomainEventEnvelope` を
+> `IDomainEventSubscriber<TEvent>` に絞り込むエンベロープのブリッジは `PicoActor.Abs` に対して **internal** です——全イベント型を
+> 1 つの汎用実装で賄うため、意図的に公開面には含めていません。したがって、生成された登録に任せず自分でサブスクライバを登録するコードは
+> `EnvelopeSubscriberBridges.RegisterSubscriberBridge<TEvent>(container)` を呼ぶ必要があります
+> (`new EnvelopeSubscriberBridge<TEvent>(...)` はパッケージ外ではコンパイルできません)。生成コードはすでにそうしています;
+> このメソッドが public なのは、手書きの登録にサポートされた入口を用意するためだけです。呼び出しは**イベント型ごとに 1 回**であり、
+> ハンドラごとではありません——ハンドラを 5 つ持つ型でもブリッジは 1 つです。
+
 > **破壊的変更:** 直接の `ISubscriber<TEvent>`(PicoMediator)サブスクライバは PicoActor ドメインイベントを受信しなくなります。`IDomainEventSubscriber<TEvent>` に移行してください;エンベロープの `ActorId`/`Version` が手動で埋め込んだ集約 id を置き換えます。カスタム publisher(`AddPicoActor(IPublisher)`)は現在、生イベントの代わりに `DomainEventEnvelope` インスタンスを受信します——`Publish<TEvent>` 実装をそれに合わせて適応してください(観測されるペイロード形状のみ変化;アクターパイプラインは影響なし)。 `IEventStoreEnumerator.ListAggregateIds(string)` は非同期の `ListAggregateIdsAsync(string)` になりました——独自の列挙子はシグネチャを更新してください。
 
 注意:

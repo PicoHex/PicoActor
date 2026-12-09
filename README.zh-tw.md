@@ -643,6 +643,12 @@ var system = (IActorSystem)scope.GetService(typeof(IActorSystem));
 
 事件以信封形式經 PicoMediator 在 persist+mutate 之後流出;replay 不重複發布。處理器失敗不影響 actor(逐處理器隔離)。事件→命令→事件的翻譯迴圈是預期用法——保持處理器冪等且有界。
 
+> **手寫訂閱者橋接,就是呼叫套件提供的入口。** 把 `DomainEventEnvelope` 收窄為 `IDomainEventSubscriber<TEvent>` 的信封橋,對
+> `PicoActor.Abs` 而言是 **internal** 的——它刻意不屬於公開面,因為一份泛型實作就服務所有事件型別。因此,自行註冊訂閱者、不依賴生成式註冊的程式碼必須呼叫
+> `EnvelopeSubscriberBridges.RegisterSubscriberBridge<TEvent>(container)`,而不是
+> `new EnvelopeSubscriberBridge<TEvent>(...)`(後者在套件外編譯不過)。生成的程式碼已經這麼做;此方法之所以 public,只是給手寫註冊留一條
+> 受支援的入口。**每個不同的事件型別**呼叫一次,而不是每個處理器一次——一個型別即使有五個處理器,也仍然只有一座橋。
+
 > **破壞性變更:** 直連 `ISubscriber<TEvent>`(PicoMediator)訂閱者不再收到 PicoActor 領域事件。遷移到 `IDomainEventSubscriber<TEvent>`;信封的 `ActorId`/`Version` 取代任何手工內嵌的聚合 id。自訂 publisher(`AddPicoActor(IPublisher)`)現在收到的是 `DomainEventEnvelope` 實例而非裸事件——相應適配 `Publish<TEvent>` 實作(僅觀察到的載荷形狀變化;actor 管線不受影響)。 `IEventStoreEnumerator.ListAggregateIds(string)` 改為非同步 `ListAggregateIdsAsync(string)`——自訂列舉器需更新簽章。
 
 注意:

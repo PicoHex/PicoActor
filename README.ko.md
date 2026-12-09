@@ -681,6 +681,15 @@ var system = (IActorSystem)scope.GetService(typeof(IActorSystem));
 
 이벤트는 persist+mutate 이후 엔벨로프 형태로 PicoMediator를 통해 유출됩니다;replay는 절대 발행하지 않습니다. 핸들러 실패는 actor에 영향을 주지 않습니다(핸들러별 격리). 이벤트→명령→이벤트 변환 루프는 의도된 사용법입니다——핸들러를 멱등하고 유계로 유지하세요.
 
+> **구독자 브리지를 직접 배선한다는 것은 패키지가 제공하는 진입점을 호출한다는 뜻입니다.**
+> `DomainEventEnvelope`를 `IDomainEventSubscriber<TEvent>`로 좁히는 엔벨로프 브리지는
+> `PicoActor.Abs`에 대해 **internal**입니다——하나의 제네릭 구현이 모든 이벤트 타입을 처리하므로 의도적으로
+> 공개 표면에 포함되지 않습니다. 따라서 생성된 등록에 의존하지 않고 구독자를 직접 등록하는 코드는
+> `EnvelopeSubscriberBridges.RegisterSubscriberBridge<TEvent>(container)`를 호출해야 하며,
+> `new EnvelopeSubscriberBridge<TEvent>(...)`를 쓰면 안 됩니다(후자는 패키지 외부에서 컴파일되지 않습니다).
+> 생성된 코드는 이미 그렇게 합니다;이 메서드가 public인 이유는 수동 등록에 지원되는 진입점을 주기 위해서일 뿐입니다.
+> 호출은 핸들러마다가 아니라 **서로 다른 이벤트 타입마다 한 번**입니다——핸들러가 다섯 개인 타입도 브리지는 하나입니다.
+
 > **파괴적 변경:** 직접 `ISubscriber<TEvent>`(PicoMediator) 구독자는 더 이상 PicoActor 도메인 이벤트를 받지 못합니다. `IDomainEventSubscriber<TEvent>`로 마이그레이션하세요;엔벨로프의 `ActorId`/`Version`이 수동으로 내장된 애그리거트 id를 대체합니다. 사용자 지정 publisher(`AddPicoActor(IPublisher)`)는 이제 원시 이벤트 대신 `DomainEventEnvelope` 인스턴스를 받습니다——`Publish<TEvent>` 구현을 그에 맞게 조정하세요(관찰되는 페이로드 형태만 변경;actor 파이프라인은 영향 없음). `IEventStoreEnumerator.ListAggregateIds(string)`는 비동기 `ListAggregateIdsAsync(string)`로 변경되었습니다 — 사용자 지정 열거자는 시그니처를 갱신해야 합니다.
 
 참고:

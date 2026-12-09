@@ -702,6 +702,17 @@ var system = (IActorSystem)scope.GetService(typeof(IActorSystem));
 
 Los eventos fluyen como envelopes a través de PicoMediator después de persist+mutate; el replay nunca publica. Los fallos de handler nunca afectan al actor (aislamiento por handler). Los bucles de traducción (evento → comando → evento) son intencionales; mantén los handlers idempotentes y acotados.
 
+> **Cablear a mano un bridge de suscriptores significa llamar al punto de entrada del paquete.** El
+> bridge de envelope que restringe `DomainEventEnvelope` a `IDomainEventSubscriber<TEvent>` es
+> **internal** para `PicoActor.Abs`: deliberadamente no forma parte de la superficie pública, porque
+> una sola implementación genérica sirve a todos los tipos de evento. Por eso, el código que registra
+> los suscriptores por su cuenta en lugar de apoyarse en los registros generados debe llamar a
+> `EnvelopeSubscriberBridges.RegisterSubscriberBridge<TEvent>(container)`, y no a
+> `new EnvelopeSubscriberBridge<TEvent>(...)` (que no compila fuera del paquete). El código generado
+> ya lo hace; el método es public solo para que un registro escrito a mano tenga una vía de entrada
+> soportada. Una llamada por **tipo de evento distinto**, no por handler: un tipo con cinco handlers
+> sigue teniendo un único bridge.
+
 > **Cambio incompatible:** los suscriptores directos `ISubscriber<TEvent>` (PicoMediator) ya no reciben eventos de dominio de PicoActor. Migra a `IDomainEventSubscriber<TEvent>`; el `ActorId`/`Version` del envelope sustituye a cualquier id de agregado incrustado manualmente. Los publishers personalizados (`AddPicoActor(IPublisher)`) ahora reciben instancias de `DomainEventEnvelope` en lugar de eventos crudos — adapta las implementaciones de `Publish<TEvent>` en consecuencia (solo cambió la forma del payload observado; la pipeline del actor no se ve afectada). `IEventStoreEnumerator.ListAggregateIds(string)` pasó a `ListAggregateIdsAsync(string)` (asíncrono) — los enumeradores personalizados deben actualizar la firma.
 
 Notas:

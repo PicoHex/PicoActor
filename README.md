@@ -738,6 +738,17 @@ never publishes. Handler failures never affect the actor (per-event isolation).
 Translation loops (event → command → event) are intended; keep handlers
 idempotent and bounded.
 
+> **Hand-wiring a subscriber bridge means calling the package's entry point.** The envelope
+> bridge that narrows `DomainEventEnvelope` to `IDomainEventSubscriber<TEvent>` is **internal**
+> to `PicoActor.Abs` — it is deliberately not part of the public surface, because one generic
+> implementation serves every event type. Code that registers the subscribers itself instead of
+> relying on the generated registrations must therefore call
+> `EnvelopeSubscriberBridges.RegisterSubscriberBridge<TEvent>(container)`, not
+> `new EnvelopeSubscriberBridge<TEvent>(...)` (which does not compile outside the package).
+> Generated code already does this; the method is public only so that a hand-written
+> registration has a supported way in. One call per **distinct event type**, not per handler —
+> a type with five handlers still gets one bridge.
+
 > **Breaking change:** direct `ISubscriber<TEvent>` (PicoMediator)
 > subscribers no longer receive PicoActor domain events. Migrate to
 > `IDomainEventSubscriber<TEvent>`; the envelope's `ActorId`/`Version` replace

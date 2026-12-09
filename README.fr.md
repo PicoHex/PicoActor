@@ -709,6 +709,17 @@ var system = (IActorSystem)scope.GetService(typeof(IActorSystem));
 
 Les événements circulent sous forme d'enveloppes via PicoMediator après persist+mutate ; le replay ne publie jamais. Les échecs de handler n'affectent jamais l'acteur (isolation par handler). Les boucles de traduction (événement → commande → événement) sont intentionnelles ; gardez les handlers idempotents et bornés.
 
+> **Câbler un bridge d'abonnés à la main, c'est appeler le point d'entrée du package.** Le bridge
+> d'enveloppe qui restreint `DomainEventEnvelope` à `IDomainEventSubscriber<TEvent>` est **internal**
+> pour `PicoActor.Abs` : il ne fait délibérément pas partie de la surface publique, car une seule
+> implémentation générique sert tous les types d'événement. Le code qui enregistre lui-même les
+> abonnés au lieu de s'appuyer sur les enregistrements générés doit donc appeler
+> `EnvelopeSubscriberBridges.RegisterSubscriberBridge<TEvent>(container)`, et non
+> `new EnvelopeSubscriberBridge<TEvent>(...)` (qui ne compile pas hors du package). Le code généré le
+> fait déjà ; la méthode n'est public que pour qu'un enregistrement écrit à la main dispose d'une voie
+> d'entrée prise en charge. Un appel par **type d'événement distinct**, pas par handler : un type avec
+> cinq handlers n'obtient qu'un seul bridge.
+
 > **Changement cassant :** les abonnés directs `ISubscriber<TEvent>` (PicoMediator) ne reçoivent plus les événements de domaine de PicoActor. Migrez vers `IDomainEventSubscriber<TEvent>` ; l'`ActorId`/`Version` de l'enveloppe remplace tout id d'agrégat incrusté manuellement. Les publishers personnalisés (`AddPicoActor(IPublisher)`) reçoivent désormais des instances de `DomainEventEnvelope` au lieu d'événements bruts — adaptez les implémentations de `Publish<TEvent>` en conséquence (seule la forme du payload observé a changé ; le pipeline de l'acteur n'est pas affecté). `IEventStoreEnumerator.ListAggregateIds(string)` devient `ListAggregateIdsAsync(string)` (asynchrone) — les énumérateurs personnalisés doivent mettre à jour la signature.
 
 Notes :

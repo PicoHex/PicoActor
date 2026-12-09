@@ -712,6 +712,17 @@ var system = (IActorSystem)scope.GetService(typeof(IActorSystem));
 
 Events fließen nach persist+mutate als Envelopes durch PicoMediator; Replay veröffentlicht nie. Handler-Fehler wirken sich nie auf den Actor aus (Isolation pro Handler). Übersetzungsschleifen (Event → Command → Event) sind beabsichtigt; halten Sie Handler idempotent und begrenzt.
 
+> **Einen Subscriber-Bridge von Hand zu verdrahten heißt, den Einstiegspunkt des Pakets aufzurufen.**
+> Die Envelope-Bridge, die `DomainEventEnvelope` auf `IDomainEventSubscriber<TEvent>` verengt, ist für
+> `PicoActor.Abs` **internal**: Sie ist bewusst nicht Teil der öffentlichen Oberfläche, weil eine
+> generische Implementierung alle Ereignistypen bedient. Code, der die Subscriber selbst registriert,
+> statt sich auf die generierten Registrierungen zu verlassen, muss deshalb
+> `EnvelopeSubscriberBridges.RegisterSubscriberBridge<TEvent>(container)` aufrufen und nicht
+> `new EnvelopeSubscriberBridge<TEvent>(...)` (letzteres kompiliert außerhalb des Pakets nicht).
+> Generierter Code tut das bereits; die Methode ist nur deshalb public, damit eine handgeschriebene
+> Registrierung einen unterstützten Weg hinein hat. Ein Aufruf pro **unterschiedlichem Ereignistyp**,
+> nicht pro Handler: ein Typ mit fünf Handlern bekommt trotzdem eine einzige Bridge.
+
 > **Breaking Change:** direkte `ISubscriber<TEvent>`-Subscriber (PicoMediator) erhalten keine PicoActor-Domain-Events mehr. Migrieren Sie zu `IDomainEventSubscriber<TEvent>`; `ActorId`/`Version` des Envelopes ersetzen jede manuell eingebettete Aggregat-ID. Eigene Publisher (`AddPicoActor(IPublisher)`) erhalten jetzt `DomainEventEnvelope`-Instanzen statt roher Events — passen Sie `Publish<TEvent>`-Implementierungen entsprechend an (nur die beobachtete Payload-Form änderte sich; die Actor-Pipeline ist nicht betroffen). `IEventStoreEnumerator.ListAggregateIds(string)` heißt jetzt `ListAggregateIdsAsync(string)` (asynchron) — eigene Enumeratoren müssen die Signatur anpassen.
 
 Hinweise:
