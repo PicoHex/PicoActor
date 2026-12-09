@@ -2,9 +2,6 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
-    <!-- CS0436: the Mediator bridge generator emits a dispatcher per assembly — Abs's copy and
-         this assembly's copy are both visible; each caller uses its own, which is correct. -->
-    <NoWarn>$(NoWarn);CS0436</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="TUnit" />
