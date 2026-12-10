@@ -280,6 +280,12 @@ generator transform (strings travel on, the symbols do not — the pipeline stay
 The rule is written into the XML docs of `EnvelopeSubscriberBridges` and
 `EnvelopeSubscriberBridge<TEvent>`, asserted by the two tests above, and recorded here.
 
+**Decided by the repository owner, not by the implementer**: the change was offered as (A) accept
+this one semantic difference, or (B) keep the old delivery exactly by cascading to every subscribed
+ancestor after the most specific arm. **(A) was chosen**, so §5.3's rule is the shipped behaviour and
+the cascade is the rejected alternative documented above — not something left for a later reader to
+re-litigate.
+
 ### 5.4 A finding that fell out of writing that test: PicoMediator.Gen emits an uncompilable switch
 
 Declaring a CONCRETE base/derived event pair in `PicoActor.Abs.Tests` broke the build of
