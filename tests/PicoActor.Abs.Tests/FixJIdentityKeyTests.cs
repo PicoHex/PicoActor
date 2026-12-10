@@ -91,7 +91,7 @@ public sealed class FixJIdentityKeyTests
             .That(
                 FixCGeneratorHarness.CountOccurrences(
                     source!,
-                    "Reg<global::PicoMediator.Abs.ISubscriber<global::PicoActor.Abs.DomainEventEnvelope>>(container, "
+                    "RegScoped<global::PicoMediator.Abs.ISubscriber<global::PicoActor.Abs.DomainEventEnvelope>>(container, "
                 )
             )
             .IsEqualTo(1);

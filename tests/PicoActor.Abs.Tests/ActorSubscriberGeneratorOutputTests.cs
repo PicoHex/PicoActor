@@ -17,7 +17,7 @@ public sealed class ActorSubscriberGeneratorOutputTests
     /// dispatch, and the thing that must not come back per event type.
     /// </summary>
     private const string TransportRegistrationMarker =
-        "Reg<global::PicoMediator.Abs.ISubscriber<global::PicoActor.Abs.DomainEventEnvelope>>(container, ";
+        "RegScoped<global::PicoMediator.Abs.ISubscriber<global::PicoActor.Abs.DomainEventEnvelope>>(container, ";
 
     /// <summary>
     /// One <c>case</c> arm: the entire per-event-type cost of the emitted switch. Counted as a

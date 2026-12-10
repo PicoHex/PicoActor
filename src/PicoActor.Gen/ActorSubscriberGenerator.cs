@@ -689,8 +689,13 @@ public sealed class ActorSubscriberGenerator : IIncrementalGenerator
         // returned immediately (measured at N=32: 1.598 us of a 2.640 us publish, 60 %).
         // The dispatcher below switches on the runtime event type in generated code instead, so
         // the scan costs one `switch` rather than N interface dispatches.
+        // Scoped, not Transient: the dispatcher's only state is the scope it was resolved
+        // from (one readonly field, no IDisposable, no per-publish state), so one instance per
+        // scope is enough and every publish through that scope REUSES it. Transient allocated a
+        // fresh dispatcher per publish for no benefit. Measured on this repo's Perf.N32 harness:
+        // 192 B/publish -> see docs/perf/dispatcher-scoped.md.
         sb.AppendLine(
-            $"        Reg<global::PicoMediator.Abs.ISubscriber<global::PicoActor.Abs.DomainEventEnvelope>>(container, static scope => new global::PicoActor.Generated.EnvelopeDispatcher_{safeAssemblyName}(scope));"
+            $"        RegScoped<global::PicoMediator.Abs.ISubscriber<global::PicoActor.Abs.DomainEventEnvelope>>(container, static scope => new global::PicoActor.Generated.EnvelopeDispatcher_{safeAssemblyName}(scope));"
         );
         sb.AppendLine("    }");
         sb.AppendLine();
@@ -748,7 +753,14 @@ public sealed class ActorSubscriberGenerator : IIncrementalGenerator
     private const string HelperSource =
         @"    private static void Reg<T>(global::PicoDI.Abs.ISvcContainer container, global::System.Func<global::PicoDI.Abs.ISvcScope, T> factory)
         where T : class
-        => container.Register(global::PicoDI.Abs.SvcDescriptor.Create(typeof(T), factory, global::PicoDI.Abs.SvcLifetime.Transient));";
+        => container.Register(global::PicoDI.Abs.SvcDescriptor.Create(typeof(T), factory, global::PicoDI.Abs.SvcLifetime.Transient));
+
+    // The same descriptor with a Scoped lifetime, for the ONE registration whose state is just
+    // the scope (see the dispatcher call site). Handlers keep Reg<T>: their lifetime is the
+    // consumer's contract, not ours to change.
+    private static void RegScoped<T>(global::PicoDI.Abs.ISvcContainer container, global::System.Func<global::PicoDI.Abs.ISvcScope, T> factory)
+        where T : class
+        => container.Register(global::PicoDI.Abs.SvcDescriptor.Create(typeof(T), factory, global::PicoDI.Abs.SvcLifetime.Scoped));";
 
     private static string EmitFactory(SubscriberInfo s)
     {

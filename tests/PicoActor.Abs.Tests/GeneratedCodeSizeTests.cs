@@ -124,12 +124,20 @@ public sealed class GeneratedCodeSizeTests
             .That(FixCGeneratorHarness.CountOccurrences(source, "SvcLifetime.Transient"))
             .IsEqualTo(1);
 
-        // Every registration — subscribers AND bridges — goes through the helper, so the
-        // descriptor is spelled exactly ONCE in the whole file: inside Reg<T>. A second
-        // occurrence means a call site hand-rolled a block again, which is exactly the
-        // boilerplate this refactor removed.
+        // Every registration goes through A helper: subscribers through Reg<T>, the single
+        // transport dispatcher through RegScoped<T>. Exactly TWO descriptors in the whole file
+        // — one per helper. A third occurrence means a call site hand-rolled a block again,
+        // which is exactly the boilerplate this refactor removed.
         await Assert
             .That(FixCGeneratorHarness.CountOccurrences(source, "SvcDescriptor.Create("))
+            .IsEqualTo(2);
+
+        // The dispatcher is Scoped, not Transient: its only state is the scope it came from, so
+        // one instance per scope is reused by every publish through it (measured 192 -> 160
+        // B/publish at N=32, docs/perf/dispatcher-scoped.md). Both lifetimes present, one each,
+        // is what says "the dispatcher moved and nothing else did".
+        await Assert
+            .That(FixCGeneratorHarness.CountOccurrences(source, "SvcLifetime.Scoped"))
             .IsEqualTo(1);
         await Assert
             .That(FixCGeneratorHarness.CountOccurrences(source, "Reg<"))
@@ -147,7 +155,7 @@ public sealed class GeneratedCodeSizeTests
     {
         var source = GeneratedSource(8);
 
-        await Assert.That(LineCount(source)).IsLessThan(76);
+        await Assert.That(LineCount(source)).IsLessThan(83);
         // Exactly ONE Handle body in the whole file: the assembly's dispatcher. A second one
         // means a per-type class came back (that is what the 388-line shape looked like).
         await Assert.That(FixCGeneratorHarness.CountOccurrences(source, " Handle(")).IsEqualTo(1);
