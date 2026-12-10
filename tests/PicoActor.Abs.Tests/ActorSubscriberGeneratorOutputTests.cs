@@ -210,6 +210,7 @@ public sealed class ActorSubscriberGeneratorOutputTests
         using PicoActor.Abs;
         using PicoMediator.Abs;
         using System.Threading;
+        using System.Threading.Tasks;
 
         public abstract record OrderEvent(int Id) : IDomainEvent;
 
@@ -261,6 +262,18 @@ public sealed class ActorSubscriberGeneratorOutputTests
                     .GetRunResult()
                     .Diagnostics.Where(static d => d.Severity == DiagnosticSeverity.Error)
             )
+            .IsEmpty();
+
+        // And it COMPILES: the ordering above is not style, it is the difference between a switch
+        // that works and CS8120 ("the switch case is unreachable"). Text assertions cannot see
+        // that; compiling the emitted tree against the real PicoActor.Abs can.
+        var errors = FixCGeneratorHarness.CompileWithGenerator(
+            "App",
+            DerivedEventSource,
+            LanguageVersion.Preview
+        );
+        await Assert
+            .That(string.Join(Environment.NewLine, errors.Select(static e => e.ToString())))
             .IsEmpty();
     }
 

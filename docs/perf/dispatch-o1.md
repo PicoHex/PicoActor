@@ -17,8 +17,9 @@ Each line registers a `EnvelopeSubscriberBridge<TEvent>` under the SAME service 
 them do nothing but `if (envelope.Event is not TEvent e) return;` — an interface dispatch, a
 generic instantiation and an is-check per event type, on every publish.
 
-Measured decomposition of one publish at N=32 (`picohex-perf` protocol, both arms warmed,
-alternating order, 7 rounds):
+Measured decomposition of one publish at N=32, measured by the requester on this worktree
+(`picohex-perf` protocol, both arms warmed, alternating order, 7 rounds) — reused rather than
+re-measured, and the whole A/B below is what re-measures the result:
 
 | Component | Time | Share |
 |---|---:|---:|
@@ -155,8 +156,8 @@ opposite things, so look at the shape of the distribution before believing eithe
 * `after` at N=8: min 332, median 1472, max 2072 — TWO modes, ~330 ns and ~1.5 µs, and which mode
   a run lands in is not controlled by anything in the harness.
 
-That bimodality is in `publish_hit` only (`publish_miss` and `dispatch_hit` are stable to ±5 % in
-both arms at every N) and it is in BOTH arms (before's max is 4328 ns, 5.3× its own median). The
+That bimodality is in `publish_hit` only (`publish_miss` and `dispatch_hit` stay within ~10 % of
+their own median in both arms at every N) and it is in BOTH arms (before's max is 4328 ns, 5.3× its own median). The
 mechanism is the mediator half, which this change does not touch: a publish through `IPublisher`
 carries a variance of ~1–2 µs per call that the old shape hides (it is 8 % of a 2.6 µs publish) and
 the new shape does not (it is 5× a 0.3 µs publish). That is a property of the measurement, not of
@@ -197,6 +198,10 @@ python tests/PicoActor.Perf/run_ab.py \
   --out artifacts/perf/dispatch-o1-ab.json
 ```
 
+The two trees are the SAME harness built twice: build the four projects on the base commit
+(`git stash` or a second worktree at `e760149`), copy each `bin/Release/net11.0` to
+`artifacts/perf/bin/before/N<n>`, then build them on the changed tree and copy to `.../after/N<n>`.
+
 `artifacts/` is gitignored: the raw JSON, the logs and the two binary trees live only on the machine
 that measured them, which is why the tables above are copied into this file rather than linked.
 
@@ -236,9 +241,9 @@ in full anyway.
 | `PicoActor.EventStore.Jsonl.Tests` | 137 / 137 pass |
 | `PicoActor.EventStore.Gen.Tests` | 3 / 3 pass |
 
-Three tests had to be UPDATED, and all three are shape assertions on the emitted file, not behaviour:
-`ActorSubscriberGeneratorOutputTests`, `GeneratedCodeSizeTests`, `FixJIdentityKeyTests`,
-`FixGGeneratorIdentityTests` (four files) asserted "one bridge registration per event type" and "no
+Four test FILES had to be updated, and every assertion touched is a shape assertion on the emitted
+file, not behaviour: `ActorSubscriberGeneratorOutputTests`, `GeneratedCodeSizeTests`,
+`FixJIdentityKeyTests`, `FixGGeneratorIdentityTests` asserted "one bridge registration per event type" and "no
 `Handle` body in generated code" — the exact shape this lane replaces. They now assert the successor
 invariants: exactly ONE transport registration per assembly, exactly ONE `Handle` body in the file,
 one `case` arm per distinct event type, no delivery body in generated code. Why that is the right
@@ -290,7 +295,8 @@ with a concrete event base class and a derived event therefore cannot compile Pi
 dispatcher today. Upstream, out of this lane's scope, and NOT worked around silently: the test declares
 its base types `abstract` (which avoids the shape), the reason is written at the declaration, and
 `ActorSubscriberGeneratorOutputTests.DerivedEventArm_IsEmittedBeforeItsBaseArm` asserts the reverse
-ordering for OUR emitter so the same bug cannot be inherited here.
+ordering for OUR emitter AND compiles the emitted tree against the real `PicoActor.Abs`, so the same
+bug cannot be inherited here — a text assertion alone cannot see an unreachable case.
 
 ## 6. Verdict
 
@@ -301,8 +307,9 @@ N=1/8/32/64) is the O(1) dispatch showing up as data. Allocation falls from 1568
 publish at N=32 and no per-publish allocation was added.
 
 The single most persuasive number: **`publish_hit` costs the same ~310 ns at N=1 and at N=64 in the
-new shape, while the old shape's own cost grows 335 → 5059 ns across the same four widths.** The
-scan is not made faster; it is not there.
+new shape (best of 5 runs per process; the medians are 1442 and 991 ns), while the old shape's own
+cost grows 335 → 5059 ns across the same four widths (same statistic).** The scan is not made
+faster; it is not there.
 
 What is left in the 1.42 µs median is not this lane: `scope.TryGetServices<ISubscriber<DomainEventEnvelope>>`
 (0.688 µs, one call, unavoidable from this side) plus the ~1–2 µs mediator-side variance of §4.3.
@@ -322,3 +329,23 @@ Also delivered, because a perf fix that silently changes semantics is not a fix:
 Not done here, deliberately: AOT (`dotnet publish`) was not measured, so no figure in this document
 mixes JIT with AOT; the arms carry no reflection, so nothing here is expected to differ, but an
 expectation is not a measurement. Everything above is **JIT, net11.0, Release**.
+
+## 7. Follow-ups this lane did NOT do, named rather than left implied
+
+1. **The 10 READMEs still describe the old generated path.** `README.md` (and its 9
+   translations, line ~822 / its equivalent) says the generated registrations "go through
+   `EnvelopeSubscriberBridges.RegisterSubscriberBridge<TEvent>`", and the hand-wiring note below it
+   ends with "Generated code already does this". The method still exists and still behaves as
+   described for MANUAL wiring — only the sentence about what the GENERATOR emits is now stale, and
+   it needs one clause replaced in each language. Not done here on purpose: hand-editing nine
+   translations at the tail of a performance lane is how a README ends up saying something subtly
+   different in eight of them. Whoever picks this up starts from `README.md` line 742.
+2. **AOT was not measured.** Nothing in the emitted code reflects over types (`case` patterns,
+   closed generics, `typeof`), so the expectation is that the AOT arm tracks the JIT arm — but an
+   expectation is not a measurement, and `picohex-perf` §2.4 forbids filling the gap by assumption.
+3. **PicoMediator.Gen's CS8120** (§5.4) is upstream and unfixed: a concrete base/derived event pair
+   in one consumer assembly cannot compile today. Reported here because this lane found it; the fix
+   belongs in PicoMediator.Gen's arm ordering.
+4. **`TryGetServices` is now 26 % of a publish all by itself** (0.688 µs of 1.417 µs median at N=32)
+   and it materialises a list. PicoInfra already has a version at 1048 B / −62 % time that is not
+   released; that is the next lever, and it is not this lane.
