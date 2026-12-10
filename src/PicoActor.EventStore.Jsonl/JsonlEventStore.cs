@@ -372,6 +372,12 @@ public sealed class JsonlEventStore<TEventBase>
     /// an append of a new id). A store that only ever touches streams it already has never looks at the
     /// directory at all.
     /// </para>
+    /// <para>
+    /// A MISS's pass is TARGETED (<see cref="ScanOneId"/>): the question is about ONE id, so a single
+    /// pattern-filtered enumeration answers it instead of materialising and sorting the whole directory.
+    /// The COUNT is unchanged — still one pass per distinct resolved miss — which is why the tests that pin
+    /// the count still pin it while the per-pass cost is what moved.
+    /// </para>
     /// </summary>
     internal long DirectoryScans => Interlocked.Read(ref _directoryScans);
 
@@ -1516,6 +1522,21 @@ public sealed class JsonlEventStore<TEventBase>
     /// not to hold are remembered so the NEXT probe of them costs no pass at all.
     /// </para>
     /// <para>
+    /// WHAT EACH CALLER'S PASS IS. A read re-observes the whole directory (<see cref="ScanTypeMap"/>): that
+    /// is the pass a store owes after its map was built, and it is where a rival prefix — for this id or for
+    /// any OTHER id the map already holds — gets discovered and registered (B2). An append asks a narrower
+    /// question, "does THIS id already have a name here, and under which prefix?", and answers it with a
+    /// pass targeted at the id (<see cref="ScanOneId"/>): the answer lives in the names that claim the id, so
+    /// materialising, sorting and classifying the whole directory once per NEW id buys nothing the id does
+    /// not already determine — it is what made creating N streams cost O(N^2 log N) (audit C2). The map
+    /// therefore learns, on the append path, the id being resolved and no other: an id this instance has
+    /// never seen is learned when something asks about IT.
+    /// </para>
+    /// <para>
+    /// EITHER WAY IT IS ONE PASS. The counter, the gate and the single-flight are the same for both, which
+    /// is why B1c / B9 / B10 keep their arithmetic while the append's per-miss COST is what changed.
+    /// </para>
+    /// <para>
     /// THE NEGATIVE CACHE IS THE READ PATH'S, and <paramref name="trustRememberedMiss"/> is the whole
     /// difference between the two callers. A read may answer "no stream" from memory: an absence is a fact
     /// about the map THIS instance saw, and a stream another process created beside it is found by the
@@ -1538,7 +1559,22 @@ public sealed class JsonlEventStore<TEventBase>
             if (trustRememberedMiss && _missingTypes.ContainsKey(actorId))
                 return null;
 
-            ScanTypeMap();
+            // TWO callers, TWO passes, and the difference is the QUESTION each one asks.
+            //   READ  — re-observe the whole directory. That is what lets a plain read discover a rival
+            //           prefix after the map was built, for this id or any other (B2 pins exactly that:
+            //           a miss of an id nobody has records the conflict of an id that IS known).
+            //   APPEND — ask about THIS id: "does it already have a name here, and under which prefix?"
+            //           A whole-directory materialisation + sort cannot answer that any better than a
+            //           pass targeted at the id (ScanOneId), and paying it per NEW id is what made
+            //           creating N streams O(N^2 log N) (audit C2). The fork this path must never
+            //           commit is a second name for THIS id, and the targeted pass sees every name that
+            //           could claim it.
+            // Both are ONE pass for DirectoryScans and both learn through LearnPrefix, so the counts
+            // B1c / B9 / B10 assert are unchanged.
+            if (trustRememberedMiss)
+                ScanTypeMap();
+            else
+                ScanOneId(actorId);
 
             if (_typeById.TryGetValue(actorId, out var type))
                 return KnownPathFor(actorId, type);
@@ -2049,6 +2085,11 @@ public sealed class JsonlEventStore<TEventBase>
     /// <see cref="DirectoryScans"/> and no <see cref="FilesOpened"/>), and a root that does not exist
     /// yields an empty map — a store that only reads must not create the directory, and a missing
     /// directory is an empty store, not a failure.
+    /// <para>
+    /// It runs ONCE, at construction. A resolve pays <see cref="ScanOneId"/> instead: re-deriving the whole
+    /// map for every new id is O(N log N) per id, and a whole directory's worth of learned prefixes is not
+    /// what the resolve was asking for.
+    /// </para>
     /// </summary>
     private void ScanTypeMap()
     {
@@ -2060,6 +2101,107 @@ public sealed class JsonlEventStore<TEventBase>
 
             LearnPrefix(entry.Id, entry.Type);
         }
+    }
+
+    /// <summary>
+    /// The ONE-ID version of <see cref="ScanTypeMap"/>: every name in this directory that CLAIMS
+    /// <paramref name="actorId"/> under the configured format, learned in the order a whole-directory pass
+    /// would have learned them.
+    /// <para>
+    /// WHY IT EXISTS. A resolve answers one question — "does this id already have a stream here, and under
+    /// which prefix?" — and a whole-directory pass answered it by materialising every
+    /// <see cref="FileInfo"/> in the root, sorting all of them and classifying all of them, once per NEW
+    /// id: creating N streams cost O(N^2 log N). Only the id matters to the question, and under
+    /// <see cref="FileNameFormat.TypePrefix"/> a name that parses as this id is FORCED into one shape —
+    /// <c>&lt;type&gt;-&lt;id:D&gt;.jsonl</c>, because <see cref="JsonlNames.TrySplitTypePrefix"/> reads the
+    /// id with <c>Guid.TryParseExact(..., "D")</c> — so the FILE SYSTEM can filter the directory and the
+    /// managed code only ever sees the handful of entries that can possibly matter.
+    /// </para>
+    /// <para>
+    /// IT IS A PASS, NOT A SHORTCUT. It counts as one <see cref="DirectoryScans"/>, it is taken under the
+    /// same gate, and it learns through <see cref="LearnPrefix"/> like every other pass — which is what
+    /// keeps <c>first name wins</c> and the rival-prefix CONFLICT registration identical to the
+    /// whole-directory pass's (B1c, B9, G5e).
+    /// </para>
+    /// <para>
+    /// IT IS THE APPEND PATH'S PASS (<see cref="ResolveTypeMiss"/> selects it with
+    /// <c>trustRememberedMiss: false</c>). A READ keeps the whole-directory pass, because that pass is where
+    /// a rival prefix for an id the map ALREADY KNOWS gets discovered — the documented window B2 closes on
+    /// the next read rather than on an append.
+    /// </para>
+    /// <para>
+    /// WHAT IT DOES NOT DO, stated because a future reader will look for it: it classifies no OTHER entry,
+    /// so it neither counts a foreign or unparseable name (<see cref="SkippedFileNames"/>,
+    /// <see cref="ForeignFormatFiles"/>) nor raises the whole-directory misconfiguration diagnosis. Those
+    /// are facts about the DIRECTORY, and the passes that answer them — construction, and every
+    /// enumeration — still run and still raise them (G6 pins the construction one). Re-deriving them once
+    /// per new id is exactly the cost this method exists to remove.
+    /// </para>
+    /// </summary>
+    /// <exception cref="IOException">
+    /// The root exists as a FILE, so nothing can be enumerated there — the same answer
+    /// <see cref="ScanRoot"/> gives, for the same reason.
+    /// </exception>
+    private void ScanOneId(Guid actorId)
+    {
+        // A pass counts as a pass BEFORE anything can throw at it (the rule ScanRoot follows), so a probe
+        // that diagnoses an unreadable root still shows up in DirectoryScans.
+        Interlocked.Increment(ref _directoryScans);
+
+        var root = new DirectoryInfo(_root);
+        if (!root.Exists)
+        {
+            // The two answers ScanRoot gives, because they are the STORE's answers, not the pass's: a root
+            // that does not exist is an EMPTY store (and a store that only reads must not create it), while
+            // a root that exists as a FILE is the IO failure every open and create there would raise.
+            if (File.Exists(_root))
+                throw RootIsAFile(_root);
+
+            return;
+        }
+
+        // The suffix every claiming name ends with. NOT a guess and NOT a heuristic: the id in a stream
+        // name is parsed with the D format (see the remarks above), so "<type>-<id:D>.jsonl" is the only
+        // shape a name that claims this id can have.
+        var suffix = "-" + actorId.ToString("D") + JsonlNames.StreamSuffix;
+
+        var claims = new List<(string Name, string Type)>();
+        foreach (var file in root.EnumerateFiles("*" + suffix))
+        {
+            // The pattern is a SUPERSET of the matches: "Type-With-Hyphens-<id>.jsonl" ends in this id's
+            // suffix and is NOT a stream of it (the classifier splits at the FIRST '-'). The SAME
+            // classifier a whole-directory pass uses decides here, so the two can never disagree about
+            // what a stream name is.
+            if (
+                JsonlNames.Classify(file.Name, _options.FileNameFormat, out var type, out var id)
+                    is not StreamNameKind.ConfiguredMatch
+                || id != actorId
+            )
+                continue;
+
+            // A zero-length file is not a stream: a failed append leaves one behind, it carries no type,
+            // and it must not shadow the name it occupies — the rule ScanTypeMap applies, unchanged.
+            if (file.Length == 0)
+                continue;
+
+            claims.Add((file.Name, type));
+        }
+
+        if (claims.Count == 0)
+            return;
+
+        // "FIRST NAME WINS" has to mean the same first name a whole-directory pass would have chosen, and
+        // that pass sorts by Ordinal precisely because the file system's own order is not portable (Windows
+        // lists lexically, Linux does not). Ordinal order over this SUBSET is the whole directory's order
+        // restricted to it, so an id claimed by two prefixes still resolves to the same history as before.
+        if (claims.Count > 1)
+            claims.Sort(static (left, right) => string.CompareOrdinal(left.Name, right.Name));
+
+        // LearnPrefix, never a bare TryAdd: a SECOND prefix for this id must be REGISTERED as a conflict
+        // (RecordConflictingPrefix), which is what makes the next append refuse instead of extending one of
+        // two histories.
+        foreach (var (_, type) in claims)
+            LearnPrefix(actorId, type);
     }
 
     /// <summary>
