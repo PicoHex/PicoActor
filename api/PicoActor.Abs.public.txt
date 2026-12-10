@@ -52,6 +52,7 @@ M:PicoActor.Abs.ConcurrencyException..ctor(System.Guid actorId, ulong expectedVe
 M:PicoActor.Abs.DomainEventEnvelope..ctor(System.Guid ActorId, ulong Version, PicoActor.Abs.IDomainEvent Event) : void
 M:PicoActor.Abs.DomainEventEnvelope`1..ctor(System.Guid ActorId, ulong Version, TEvent Event) : void
 M:PicoActor.Abs.Envelope..ctor() : void
+M:PicoActor.Abs.EnvelopeSubscriberBridges.Deliver``1(PicoDI.Abs.ISvcScope scope, PicoActor.Abs.DomainEventEnvelope envelope, TEvent e, System.Threading.CancellationToken ct) : System.Threading.Tasks.ValueTask static
 M:PicoActor.Abs.EnvelopeSubscriberBridges.RegisterSubscriberBridge``1(PicoDI.Abs.ISvcContainer container) : void static
 M:PicoActor.Abs.EventSourcedActor..ctor() : void
 M:PicoActor.Abs.EventSourcedActor..ctor(PicoActor.Abs.ICommand creationCommand) : void

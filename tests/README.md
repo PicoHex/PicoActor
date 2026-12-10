@@ -6,6 +6,7 @@ TUnit test suites for PicoActor.
 |---------|----------|
 | [PicoActor.Abs.Tests](PicoActor.Abs.Tests) | `Actor` exception propagation, `UnhandledErrorHandler` hook, generator shapes (records, PICA001 diagnostics) |
 | [PicoActor.Tests](PicoActor.Tests) | `ActorSystem` concurrency, `GetAsync` race, registration validation, `EventSourcedActor` recovery, append failure rollback, fatal `Mutate`, saga failure classification (business vs infrastructure), `Send` failure diagnostics |
+| [PicoActor.Perf](PicoActor.Perf) | **not a test suite** — the envelope-dispatch benchmark (one assembly per fan-out width: 1 / 8 / 32 / 64). Numbers and method: [docs/perf/dispatch-o1.md](../docs/perf/dispatch-o1.md) |
 
 ## Run
 

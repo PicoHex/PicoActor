@@ -18,6 +18,10 @@
     <Project Path="tests/PicoActor.EventStore.Gen.Tests/PicoActor.EventStore.Gen.Tests.csproj" />
     <Project Path="tests/PicoActor.EventStore.InMemory.Tests/PicoActor.EventStore.InMemory.Tests.csproj" />
     <Project Path="tests/PicoActor.EventStore.Jsonl.Tests/PicoActor.EventStore.Jsonl.Tests.csproj" />
+    <Project Path="tests/PicoActor.Perf/Perf.N1/PicoActor.Perf.N1.csproj" />
+    <Project Path="tests/PicoActor.Perf/Perf.N32/PicoActor.Perf.N32.csproj" />
+    <Project Path="tests/PicoActor.Perf/Perf.N64/PicoActor.Perf.N64.csproj" />
+    <Project Path="tests/PicoActor.Perf/Perf.N8/PicoActor.Perf.N8.csproj" />
     <Project Path="tests/PicoActor.TestSupport/PicoActor.TestSupport.csproj" />
     <Project Path="tests/PicoActor.Tests/PicoActor.Tests.csproj" />
   </Folder>

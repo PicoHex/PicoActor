@@ -184,12 +184,13 @@ public sealed class FixGGeneratorIdentityTests
             )
             .IsEqualTo(1);
 
-        // one bridge registration: both handlers subscribe to the same event type
+        // one switch ARM: both handlers subscribe to the same event type, and an arm is per
+        // DISTINCT event type, never per handler class
         await Assert
             .That(
                 FixCGeneratorHarness.CountOccurrences(
                     source!,
-                    "global::PicoActor.Abs.EnvelopeSubscriberBridges.RegisterSubscriberBridge<"
+                    " e: return Deliver(_scope, envelope, e, ct);"
                 )
             )
             .IsEqualTo(1);

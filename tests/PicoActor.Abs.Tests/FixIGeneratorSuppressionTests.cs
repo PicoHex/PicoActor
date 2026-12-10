@@ -219,6 +219,9 @@ public sealed class FixIGeneratorSuppressionTests
             new Dictionary<string, object?>
             {
                 ["constructorParameterTypes"] = ImmutableArray<string>.Empty,
+                // The event type's event ancestor chain: it orders the emitted switch arms, so
+                // the state carries it (values only - the symbols never leave the generator).
+                ["ancestorEventTypes"] = ImmutableArray<string>.Empty,
                 ["diagnosticLineSpan"] = location.GetLineSpan().Span,
                 // Task J1: the state also carries the `#line`-mapped position, so a rebuilt
                 // location reports the same file/line the compiler would.

@@ -90,6 +90,7 @@ public sealed class ActorSubscriberGenerator : IIncrementalGenerator
         private SubscriberInfo(
             string registrationKey,
             string eventTypeFqn,
+            ImmutableArray<string> ancestorEventTypes,
             string implementationType,
             ImmutableArray<string> constructorParameterTypes,
             bool hasAccessibleConstructor,
@@ -104,6 +105,7 @@ public sealed class ActorSubscriberGenerator : IIncrementalGenerator
         {
             RegistrationKey = registrationKey;
             EventTypeFqn = eventTypeFqn;
+            AncestorEventTypes = ancestorEventTypes;
             ImplementationType = implementationType;
             ConstructorParameterTypes = constructorParameterTypes;
             HasAccessibleConstructor = hasAccessibleConstructor;
@@ -120,6 +122,7 @@ public sealed class ActorSubscriberGenerator : IIncrementalGenerator
         public static SubscriberInfo Registration(
             string registrationKey,
             string eventTypeFqn,
+            ImmutableArray<string> ancestorEventTypes,
             string implementationType,
             ImmutableArray<string> constructorParameterTypes,
             bool hasAccessibleConstructor,
@@ -133,6 +136,7 @@ public sealed class ActorSubscriberGenerator : IIncrementalGenerator
             new(
                 registrationKey,
                 eventTypeFqn,
+                ancestorEventTypes,
                 implementationType,
                 constructorParameterTypes,
                 hasAccessibleConstructor,
@@ -164,6 +168,7 @@ public sealed class ActorSubscriberGenerator : IIncrementalGenerator
             new(
                 registrationKey,
                 eventTypeFqn: string.Empty,
+                ancestorEventTypes: [],
                 implementationType,
                 [],
                 hasAccessibleConstructor: true,
@@ -188,6 +193,17 @@ public sealed class ActorSubscriberGenerator : IIncrementalGenerator
         public string RegistrationKey { get; }
 
         public string EventTypeFqn { get; }
+
+        /// <summary>
+        /// Fully-qualified names of the event type's base types that are themselves domain
+        /// events, NEAREST FIRST. Emitted so the generated <c>switch</c> can order its
+        /// <c>case</c> arms most-specific-first: an arm matches with <c>is</c>, so with a base
+        /// arm first a derived event would be delivered to the base subscribers and never to its
+        /// own. Values only — the symbols are dropped inside
+        /// <see cref="AncestorEventTypesOf"/>, like every other field here.
+        /// </summary>
+        public ImmutableArray<string> AncestorEventTypes { get; }
+
         public string ImplementationType { get; }
         public ImmutableArray<string> ConstructorParameterTypes { get; }
 
@@ -260,6 +276,7 @@ public sealed class ActorSubscriberGenerator : IIncrementalGenerator
         public bool HasSameShapeAs(SubscriberInfo other) =>
             string.Equals(RegistrationKey, other.RegistrationKey, StringComparison.Ordinal)
             && string.Equals(EventTypeFqn, other.EventTypeFqn, StringComparison.Ordinal)
+            && AncestorEventTypes.SequenceEqual(other.AncestorEventTypes, StringComparer.Ordinal)
             && string.Equals(ImplementationType, other.ImplementationType, StringComparison.Ordinal)
             && string.Equals(SkipReason, other.SkipReason, StringComparison.Ordinal)
             && HasAccessibleConstructor == other.HasAccessibleConstructor
@@ -276,6 +293,7 @@ public sealed class ActorSubscriberGenerator : IIncrementalGenerator
                 var hash = 17;
                 hash = (hash * 31) + StringComparer.Ordinal.GetHashCode(RegistrationKey);
                 hash = (hash * 31) + StringComparer.Ordinal.GetHashCode(EventTypeFqn);
+                hash = (hash * 31) + AncestorEventTypes.Length;
                 hash = (hash * 31) + StringComparer.Ordinal.GetHashCode(ImplementationType);
                 hash =
                     (hash * 31)
@@ -404,13 +422,19 @@ public sealed class ActorSubscriberGenerator : IIncrementalGenerator
                     )
                     .ToImmutableArray();
 
-            var eventTypeFqn = iface
-                .TypeArguments[0]
-                .ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            // A subscriber over an open type parameter cannot be registered (nothing to close
+            // the bridge over) and cannot appear in a switch arm; the scan only ever sees
+            // INamedTypeSymbol in practice, so this is a guard, not a filter.
+            if (iface.TypeArguments[0] is not INamedTypeSymbol eventTypeSymbol)
+                continue;
+            var eventTypeFqn = eventTypeSymbol.ToDisplayString(
+                SymbolDisplayFormat.FullyQualifiedFormat
+            );
             results.Add(
                 SubscriberInfo.Registration(
                     RegistrationKeyFor(assemblyName, implementationType, eventTypeFqn),
                     eventTypeFqn,
+                    AncestorEventTypesOf(eventTypeSymbol),
                     implementationType,
                     ctorParams,
                     hasAccessibleConstructor: ctor is not null,
@@ -470,6 +494,51 @@ public sealed class ActorSubscriberGenerator : IIncrementalGenerator
             mappedLineSpan.Span
         );
     }
+
+    /// <summary>
+    /// The event type's base types that are THEMSELVES domain events, nearest first, as
+    /// fully-qualified strings.
+    /// <para>
+    /// Purely a value computation: the symbols are walked here and only their display strings
+    /// travel on, exactly like every other field of <see cref="SubscriberInfo"/>. A symbol
+    /// cached in the pipeline would root the whole Compilation for the session.
+    /// </para>
+    /// <para>
+    /// The list exists for ORDERING, not for registration: the emitted <c>switch</c> matches
+    /// with <c>is</c>, so if a base type's arm came first, a derived event would be delivered to
+    /// the base type's subscribers and never to its own. Longest chain first puts the most
+    /// specific subscribed type in front.
+    /// </para>
+    /// </summary>
+    private static ImmutableArray<string> AncestorEventTypesOf(INamedTypeSymbol eventType)
+    {
+        var ancestors = ImmutableArray.CreateBuilder<string>(0);
+        for (var baseType = eventType.BaseType; baseType is not null; baseType = baseType.BaseType)
+        {
+            if (!ImplementsDomainEvent(baseType))
+                continue;
+
+            ancestors.Add(baseType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
+        }
+
+        return ancestors.ToImmutable();
+    }
+
+    /// <summary>
+    /// Whether <paramref name="type"/> implements PicoActor.Abs.IDomainEvent — a subscriber can
+    /// only be declared for such a type, so nothing else can appear in a switch arm.
+    /// </summary>
+    private static bool ImplementsDomainEvent(INamedTypeSymbol type) =>
+        type.AllInterfaces.Any(static i => IsDomainEventInterface(i));
+
+    /// <summary>
+    /// Whether <paramref name="type"/> IS PicoActor.Abs.IDomainEvent (the marker interface
+    /// itself, not an implementation of it).
+    /// </summary>
+    private static bool IsDomainEventInterface(INamedTypeSymbol type) =>
+        !type.IsGenericType
+        && type.ContainingNamespace.ToDisplayString() == "PicoActor.Abs"
+        && type.MetadataName == "IDomainEvent";
 
     /// <summary>
     /// Namespace-locked scan: only PicoActor.Abs.IDomainEventSubscriber&lt;TEvent&gt; counts —
@@ -564,10 +633,17 @@ public sealed class ActorSubscriberGenerator : IIncrementalGenerator
         var className = $"PicoActorSubscriberRegistrations_{safeAssemblyName}";
         var configuratorId = $"pico-actor::{assemblyName}";
 
+        // MOST SPECIFIC FIRST, then by name so the emitted file is stable across builds. The
+        // generated switch matches with `is`, which is what keeps a derived event reaching a
+        // subscriber declared for its base type — but only if the derived arm comes first. With
+        // the base arm first the derived event would be swallowed by it and its own subscribers
+        // would never see it. See docs/perf/dispatch-o1.md section 5 for the one case this
+        // ordering deliberately narrows.
         var distinctEventTypes = usable
-            .Select(static s => s.EventTypeFqn)
-            .Distinct(StringComparer.Ordinal)
-            .OrderBy(static x => x, StringComparer.Ordinal)
+            .GroupBy(static s => s.EventTypeFqn, StringComparer.Ordinal)
+            .Select(static g => (Fqn: g.Key, Depth: g.First().AncestorEventTypes.Length))
+            .OrderByDescending(static x => x.Depth)
+            .ThenBy(static x => x.Fqn, StringComparer.Ordinal)
             .ToArray();
 
         var sb = new StringBuilder(8192);
@@ -608,21 +684,19 @@ public sealed class ActorSubscriberGenerator : IIncrementalGenerator
             );
         }
         sb.AppendLine();
-        // One registration per DISTINCT event type. The bridge itself is INTERNAL to PicoActor.Abs,
-        // so the generated code cannot name it: it passes the closed event type as a generic
-        // argument to the package's public entry point instead, and THAT does the registration.
-        // Compile-time type argument, never reflection or MakeGenericType — AOT stays safe.
-        foreach (var eventType in distinctEventTypes)
-        {
-            sb.AppendLine(
-                "        global::PicoActor.Abs.EnvelopeSubscriberBridges"
-                    + $".RegisterSubscriberBridge<{eventType}>(container);"
-            );
-        }
+        // ONE transport subscriber per ASSEMBLY, not one per event type. That is the whole
+        // change: with a subscription per event type every publish called all N of them and N-1
+        // returned immediately (measured at N=32: 1.598 us of a 2.640 us publish, 60 %).
+        // The dispatcher below switches on the runtime event type in generated code instead, so
+        // the scan costs one `switch` rather than N interface dispatches.
+        sb.AppendLine(
+            $"        Reg<global::PicoMediator.Abs.ISubscriber<global::PicoActor.Abs.DomainEventEnvelope>>(container, static scope => new global::PicoActor.Generated.EnvelopeDispatcher_{safeAssemblyName}(scope));"
+        );
         sb.AppendLine("    }");
         sb.AppendLine();
         sb.AppendLine(HelperSource);
         sb.AppendLine("}");
+        AppendDispatcher(sb, safeAssemblyName, distinctEventTypes, configuratorId);
         context.AddSource(
             $"PicoActorSubscriberRegistrations.{safeAssemblyName}.g.cs",
             sb.ToString()
@@ -686,6 +760,82 @@ public sealed class ActorSubscriberGenerator : IIncrementalGenerator
             s.ConstructorParameterTypes.Select(p => $"({p})scope.GetService(typeof({p}))")
         );
         return $"static scope => new {s.ImplementationType}({args})";
+    }
+
+    /// <summary>
+    /// The ONE dispatcher this assembly registers, emitted after the configurator class.
+    /// <list type="bullet">
+    /// <item><c>Handle</c> is NOT async and returns the delivery's <c>ValueTask</c> directly:
+    /// an extra state machine would be an extra object on the exact path this exists to make
+    /// cheap;</item>
+    /// <item>one <c>case</c> per DISTINCT event type, one line each, most specific first, so the
+    /// marginal cost of the file stays 1 line per event type;</item>
+    /// <item>the private <c>Deliver</c> helper is spelled ONCE, so an arm is one line even with
+    /// a fully-qualified event type in it;</item>
+    /// <item>no case matched =&gt; <c>return default</c>: the silent no-op the per-type bridges
+    /// gave for an event type this assembly declares no subscriber for. Every assembly's
+    /// dispatcher sees every publish, so this is the normal miss path.</item>
+    /// </list>
+    /// C# 11 floor, like all generated code: no primary constructors, no collection expressions,
+    /// no <c>??=</c>.
+    /// </summary>
+    private static void AppendDispatcher(
+        StringBuilder sb,
+        string safeAssemblyName,
+        (string Fqn, int Depth)[] eventTypes,
+        string configuratorId
+    )
+    {
+        var className = $"EnvelopeDispatcher_{safeAssemblyName}";
+        sb.AppendLine();
+        sb.AppendLine("/// <summary>");
+        sb.AppendLine(
+            "/// ONE transport subscriber for the whole assembly: it switches on the runtime event"
+        );
+        sb.AppendLine(
+            "/// type and delivers to that type's subscribers, so a publish no longer calls one"
+        );
+        sb.AppendLine("/// subscriber per event type and lets N-1 of them return immediately.");
+        sb.AppendLine($"/// Emitted by PicoActor.Gen for the configurator \"{configuratorId}\".");
+        sb.AppendLine("/// </summary>");
+        sb.AppendLine($"internal sealed class {className}");
+        sb.AppendLine(
+            "    : global::PicoMediator.Abs.ISubscriber<global::PicoActor.Abs.DomainEventEnvelope>"
+        );
+        sb.AppendLine("{");
+        sb.AppendLine("    private readonly global::PicoDI.Abs.ISvcScope _scope;");
+        sb.AppendLine();
+        sb.AppendLine(
+            $"    public {className}(global::PicoDI.Abs.ISvcScope scope) => _scope = scope;"
+        );
+        sb.AppendLine();
+        sb.AppendLine("    public global::System.Threading.Tasks.ValueTask Handle(");
+        sb.AppendLine("        global::PicoActor.Abs.DomainEventEnvelope envelope,");
+        sb.AppendLine("        global::System.Threading.CancellationToken ct)");
+        sb.AppendLine("    {");
+        sb.AppendLine("        switch (envelope.Event)");
+        sb.AppendLine("        {");
+        foreach (var eventType in eventTypes)
+            sb.AppendLine(
+                $"            case {eventType.Fqn} e: return Deliver(_scope, envelope, e, ct);"
+            );
+        sb.AppendLine("        }");
+        sb.AppendLine();
+        sb.AppendLine("        return default;");
+        sb.AppendLine("    }");
+        sb.AppendLine();
+        sb.AppendLine(
+            "    private static global::System.Threading.Tasks.ValueTask Deliver<TEvent>("
+        );
+        sb.AppendLine("        global::PicoDI.Abs.ISvcScope scope,");
+        sb.AppendLine("        global::PicoActor.Abs.DomainEventEnvelope envelope,");
+        sb.AppendLine("        TEvent e,");
+        sb.AppendLine("        global::System.Threading.CancellationToken ct)");
+        sb.AppendLine("        where TEvent : global::PicoActor.Abs.IDomainEvent");
+        sb.AppendLine(
+            "        => global::PicoActor.Abs.EnvelopeSubscriberBridges.Deliver(scope, envelope, e, ct);"
+        );
+        sb.AppendLine("}");
     }
 
     /// <summary>

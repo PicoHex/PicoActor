@@ -4,17 +4,26 @@ using PicoActor.Gen;
 
 namespace PicoActor.Abs.Tests;
 
-// Verifies the REAL generator output — not mirrored strings. Guards the
-// multi-subscriber invariant: one envelope bridge REGISTRATION per DISTINCT event type
-// (not per handler class), so two handlers for the same event both receive it. The bridge
-// class itself is now a single generic library type, so nothing here asserts a generated
-// Handle body: EnvelopeBridgeBehaviorTests resolves the registration and delivers through
-// it instead.
+// Verifies the REAL generator output — not mirrored strings. Guards the dispatch invariant:
+// ONE transport registration per ASSEMBLY plus one switch ARM per DISTINCT event type (not per
+// handler class), so a publish touches one subscriber and still reaches every handler of the
+// event type that matched. The delivery body itself lives in the library, so nothing here
+// asserts one: EnvelopeBridgeBehaviorTests and EnvelopeDispatchSemanticsTests resolve the
+// registration and deliver through it instead.
 public sealed class ActorSubscriberGeneratorOutputTests
 {
-    /// <summary>The one marker a bridge registration emits; counted instead of classes.</summary>
-    private const string BridgeRegistrationMarker =
-        "global::PicoActor.Abs.EnvelopeSubscriberBridges.RegisterSubscriberBridge<";
+    /// <summary>
+    /// The ONE transport registration an assembly emits — the whole per-assembly cost of the
+    /// dispatch, and the thing that must not come back per event type.
+    /// </summary>
+    private const string TransportRegistrationMarker =
+        "Reg<global::PicoMediator.Abs.ISubscriber<global::PicoActor.Abs.DomainEventEnvelope>>(container, ";
+
+    /// <summary>
+    /// One <c>case</c> arm: the entire per-event-type cost of the emitted switch. Counted as a
+    /// string rather than a class so it survives any line wrapping.
+    /// </summary>
+    private const string OneCaseArm = " e: return Deliver(_scope, envelope, e, ct);";
 
     private const string InputSource = """
         using PicoActor.Abs;
@@ -148,47 +157,111 @@ public sealed class ActorSubscriberGeneratorOutputTests
             .That(CountOccurrences(source, "IDomainEventSubscriber<global::Shipped>"))
             .IsEqualTo(1);
 
-        // exactly 2 bridge registrations (Paid, Shipped), each closing over its own type
-        await Assert.That(CountOccurrences(source, BridgeRegistrationMarker)).IsEqualTo(2);
-        await Assert
-            .That(CountOccurrences(source, "RegisterSubscriberBridge<global::Paid>("))
-            .IsEqualTo(1);
-        await Assert
-            .That(CountOccurrences(source, "RegisterSubscriberBridge<global::Shipped>("))
-            .IsEqualTo(1);
+        // exactly 2 switch ARMS (Paid, Shipped) and exactly 1 transport registration:
+        // the arm is the per-type cost, the registration is per assembly.
+        await Assert.That(CountOccurrences(source, OneCaseArm)).IsEqualTo(2);
+        await Assert.That(CountOccurrences(source, "case global::Paid e:")).IsEqualTo(1);
+        await Assert.That(CountOccurrences(source, "case global::Shipped e:")).IsEqualTo(1);
+        await Assert.That(CountOccurrences(source, TransportRegistrationMarker)).IsEqualTo(1);
     }
 
     /// <summary>
-    /// The bridge logic now lives ONCE, in PicoActor.Abs.EnvelopeSubscriberBridge&lt;TEvent&gt;
-    /// (covered behaviorally by EnvelopeBridgeBehaviorTests). Generated code may only name
-    /// it: no Handle body, no envelope narrowing, no exception aggregation may come back —
+    /// The delivery logic lives ONCE, in PicoActor.Abs (covered behaviourally by
+    /// EnvelopeBridgeBehaviorTests). Generated code may only NAME an event type in a switch arm:
+    /// no per-type delivery body, no envelope narrowing, no exception aggregation may come back —
     /// that would re-inflate the file by ~36 lines per distinct event type.
+    /// <para>
+    /// What REPLACED the per-type bridge here is the opposite of inflation: one dispatcher per
+    /// assembly, so the transport subscriber count a publish walks is 1 instead of N. One Handle
+    /// body in the file is therefore correct; two would mean a class per event type came back.
+    /// </para>
     /// </summary>
     [Test]
-    public async Task GeneratedSource_RegistersTheGenericBridge_AndCarriesNoHandleBody()
+    public async Task GeneratedSource_RegistersOneDispatcher_OneArmPerEventType_NoDeliveryBody()
     {
         var driver = RunGenerator("App");
         var source = FindGeneratedSource(driver, "PicoActorSubscriberRegistrations")!;
 
-        // The single library type is named, per event type, as a CLOSED generic argument — a
-        // compile-time type, never a reflected one (no MakeGenericType: AOT stays safe)...
-        await Assert.That(source).Contains("RegisterSubscriberBridge<global::Paid>(container)");
-        // ...and it reaches the container through the package's public entry point, which does the
-        // registration itself (the bridge is internal, so generated code cannot name it). The
-        // assertion is about WHAT is registered — one bridge per event type — not about the
-        // spelling of the descriptor.
+        // The event type is named as a CLOSED pattern in the switch — a compile-time type, never
+        // a reflected one (no MakeGenericType / Activator: AOT stays safe), and the arm returns
+        // the library's typed delivery for exactly that type.
         await Assert
             .That(source)
-            .Contains("global::PicoActor.Abs.EnvelopeSubscriberBridges.RegisterSubscriberBridge<");
+            .Contains("case global::Paid e: return Deliver(_scope, envelope, e, ct);");
+        await Assert
+            .That(source)
+            .Contains("case global::Shipped e: return Deliver(_scope, envelope, e, ct);");
+        await Assert.That(CountOccurrences(source, OneCaseArm)).IsEqualTo(2);
 
-        // ...and none of the per-type body survives.
-        await Assert.That(source).DoesNotContain("Handle(");
+        // ONE transport registration for the assembly, under the transport key.
+        await Assert.That(CountOccurrences(source, TransportRegistrationMarker)).IsEqualTo(1);
+        await Assert.That(CountOccurrences(source, "internal sealed class")).IsEqualTo(1);
+        await Assert.That(CountOccurrences(source, " Handle(")).IsEqualTo(1);
+
+        // ...and none of the per-type delivery body survives.
         await Assert.That(source).DoesNotContain("if (envelope.Event is");
         await Assert.That(source).DoesNotContain("TryGetServices");
         await Assert.That(source).DoesNotContain("DomainEventEnvelope<");
         await Assert.That(source).DoesNotContain("AggregateException");
         await Assert.That(source).DoesNotContain("ICommandSender is not registered");
-        await Assert.That(source).DoesNotContain("internal sealed class");
+    }
+
+    private const string DerivedEventSource = """
+        using PicoActor.Abs;
+        using PicoMediator.Abs;
+        using System.Threading;
+
+        public abstract record OrderEvent(int Id) : IDomainEvent;
+
+        public sealed record OrderPaid(int Id) : OrderEvent(Id);
+
+        public sealed class OrderPaidHandler : IDomainEventSubscriber<OrderPaid>
+        {
+            public ValueTask Handle(DomainEventEnvelope<OrderPaid> envelope, ICommandSender sender, CancellationToken ct)
+                => ValueTask.CompletedTask;
+        }
+
+        public sealed class OrderEventHandler : IDomainEventSubscriber<OrderEvent>
+        {
+            public ValueTask Handle(DomainEventEnvelope<OrderEvent> envelope, ICommandSender sender, CancellationToken ct)
+                => ValueTask.CompletedTask;
+        }
+        """;
+
+    /// <summary>
+    /// The arms are emitted MOST SPECIFIC FIRST, and that is load-bearing twice over.
+    /// <para>
+    /// Semantics: an arm matches with <c>is</c>, so a base arm placed first swallows every derived
+    /// event and the derived event's own subscribers never see it (pinned behaviourally by
+    /// EnvelopeDispatchSemanticsTests).
+    /// </para>
+    /// <para>
+    /// Compilability: the same rule makes the reverse order a HARD ERROR — CS8120, "the switch
+    /// case is unreachable", because a base pattern subsumes every derived pattern after it.
+    /// Measured: PicoMediator.Gen emits its own arms in name order and fails to compile as soon
+    /// as an assembly declares a concrete base/derived event pair; this assertion is the guard
+    /// that PicoActor.Gen cannot inherit that bug.
+    /// </para>
+    /// </summary>
+    [Test]
+    public async Task DerivedEventArm_IsEmittedBeforeItsBaseArm()
+    {
+        var driver = RunGenerator("App", DerivedEventSource);
+        var source = FindGeneratedSource(driver, "PicoActorSubscriberRegistrations")!;
+
+        var derivedArm = source.IndexOf("case global::OrderPaid e:", StringComparison.Ordinal);
+        var baseArm = source.IndexOf("case global::OrderEvent e:", StringComparison.Ordinal);
+        await Assert.That(derivedArm).IsGreaterThan(-1);
+        await Assert.That(baseArm).IsGreaterThan(-1);
+        await Assert.That(derivedArm).IsLessThan(baseArm);
+
+        await Assert
+            .That(
+                driver
+                    .GetRunResult()
+                    .Diagnostics.Where(static d => d.Severity == DiagnosticSeverity.Error)
+            )
+            .IsEmpty();
     }
 
     [Test]
@@ -328,16 +401,12 @@ public sealed class ActorSubscriberGeneratorOutputTests
         var driver = RunGenerator("App", CollidingNamesSource);
         var source = FindGeneratedSource(driver, "PicoActorSubscriberRegistrations")!;
 
-        // Two event types → two registrations whose generic arguments are spelled apart.
-        // A name-mangled class could collide here (that is why BuildBridgeNames existed);
-        // an explicit type argument cannot, so the collision-suffix machinery is gone.
-        await Assert.That(CountOccurrences(source, BridgeRegistrationMarker)).IsEqualTo(2);
-        await Assert
-            .That(CountOccurrences(source, "RegisterSubscriberBridge<global::My.Event>("))
-            .IsEqualTo(1);
-        await Assert
-            .That(CountOccurrences(source, "RegisterSubscriberBridge<global::My_Event>("))
-            .IsEqualTo(1);
+        // Two event types → two switch ARMS whose patterns are spelled apart. A name-mangled
+        // class could collide here (that is why BuildBridgeNames existed); a type pattern cannot,
+        // so the collision-suffix machinery is gone.
+        await Assert.That(CountOccurrences(source, OneCaseArm)).IsEqualTo(2);
+        await Assert.That(CountOccurrences(source, "case global::My.Event e:")).IsEqualTo(1);
+        await Assert.That(CountOccurrences(source, "case global::My_Event e:")).IsEqualTo(1);
 
         // And the file still compiles as one tree (duplicate type would be CS0101).
         await Assert

@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- One fan-out width per ASSEMBLY: PicoActor.Gen registers per distinct event type per
+       assembly, so N is a property of the assembly that declares the subscribers, not a runtime
+       switch. Four projects => four real generated files => the benchmark measures the emitted
+       shape itself, never a hand-built mirror of it (picohex-perf section 2.2). A plain exe,
+       not a [Explicit] test: each N must be its own PROCESS (one round = one process, section
+       2.5), and a test runner would add its own scheduler to the measurement.
+
+       Generated schema: Perf.N8/Schema.cs, written by ../schema_gen.py. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <RootNamespace>PicoActor.Perf</RootNamespace>
+    <AssemblyName>PicoActor.Perf.N8</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The harness is ONE file, compiled into every project: byte-identical measurement code,
+         the schema is the only difference between the four. -->
+    <Compile Include="../PerfHarness.cs" Link="PerfHarness.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="PicoDI" />
+    <PackageReference Include="PicoMediator" />
+    <PackageReference Include="PicoMediator.Abs" />
+    <PackageReference Include="PicoMediator.DI" />
+    <ProjectReference Include="..\..\..\src\PicoActor.Abs\PicoActor.Abs.csproj" />
+    <ProjectReference
+      Include="..\..\..\src\PicoActor.Gen\PicoActor.Gen.csproj"
+      OutputItemType="Analyzer"
+    />
+  </ItemGroup>
+</Project>

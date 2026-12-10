@@ -77,15 +77,24 @@ public sealed class FixJIdentityKeyTests
         await Assert.That(RegistrationCount(source!, "global::Shop.Paid")).IsEqualTo(1);
         await Assert.That(RegistrationCount(source!, "global::Shop.Shipped")).IsEqualTo(1);
 
-        // One envelope bridge registration per distinct event type.
+        // One switch ARM per distinct event type (the transport registration is per assembly,
+        // so it must stay at 1 however many event types there are).
         await Assert
             .That(
                 FixCGeneratorHarness.CountOccurrences(
                     source!,
-                    "global::PicoActor.Abs.EnvelopeSubscriberBridges.RegisterSubscriberBridge<"
+                    " e: return Deliver(_scope, envelope, e, ct);"
                 )
             )
             .IsEqualTo(2);
+        await Assert
+            .That(
+                FixCGeneratorHarness.CountOccurrences(
+                    source!,
+                    "Reg<global::PicoMediator.Abs.ISubscriber<global::PicoActor.Abs.DomainEventEnvelope>>(container, "
+                )
+            )
+            .IsEqualTo(1);
 
         await Assert
             .That(

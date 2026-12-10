@@ -1,16 +1,19 @@
 namespace PicoActor.Abs.Tests;
 
 /// <summary>
-/// Guards the SIZE of declare-and-subscribe output. The bridge logic lives once, in
-/// PicoActor.Abs, so a consumer's generated file grows with its SCHEMA — one handler
-/// registration per handler, one bridge registration per distinct event type — and never with
-/// a ~35-line class per event type.
+/// Guards the SIZE of declare-and-subscribe output. A consumer's generated file grows with its
+/// SCHEMA — one handler registration per handler, one <c>case</c> arm per distinct event type —
+/// plus ONE fixed block per assembly (the dispatcher class), and never with a ~35-line class per
+/// event type.
 /// <para>
-/// Two rounds of collapsing are pinned here. First the per-type bridge CLASS went (46 lines
+/// Three rounds of collapsing are pinned here. First the per-type bridge CLASS went (46 lines
 /// per event type, 388 lines for 8 event types). Then the five-line
 /// <c>container.Register(SvcDescriptor.Create(typeof(...), factory, lifetime))</c> block went
-/// behind a one-line <c>Reg&lt;T&gt;(container, factory)</c> local helper: one handler now
-/// costs ONE line, and one event type 1 + 1 = 2.
+/// behind a one-line <c>Reg&lt;T&gt;(container, factory)</c> local helper. Then the per-type
+/// bridge REGISTRATION went the same way as the class: one transport subscriber per assembly
+/// whose <c>switch</c> has one arm per event type, so the marginal cost of an event type is
+/// still 1 handler line + 1 arm line, while the number of SUBSCRIBERS a publish touches dropped
+/// from N to 1 (docs/perf/dispatch-o1.md).
 /// </para>
 /// <para>
 /// The thresholds below sit just above the measured figures: they fail on the ORDER of the
@@ -61,12 +64,12 @@ public sealed class GeneratedCodeSizeTests
     private static int LineCount(string text) => text.Split('\n').Length;
 
     /// <summary>
-    /// The MARGINAL cost of one event type: its one-line handler registration and its
-    /// one-line bridge registration = 2. MEASURED: 33 lines at 4 event types, 57 at 16, i.e.
-    /// exactly 2.0 per type; the five-line block that preceded the helper measured 6.0
-    /// (44 → 116), and a per-type bridge class measured 46. The budget stops at 3 — half of
-    /// the next regression worth catching, and still one line of slack per type so an
-    /// unrelated emitter tweak is not a false alarm.
+    /// The MARGINAL cost of one event type: its one-line handler registration and its one-line
+    /// <c>case</c> arm = 2. MEASURED (after the collapse): exactly 2.0 per type; the five-line
+    /// block that preceded the <c>Reg&lt;T&gt;</c> helper measured 6.0 (44 → 116), and a
+    /// per-type bridge class measured 46. The budget stops at 3 — half of the next regression
+    /// worth catching, and still one line of slack per type so an unrelated emitter tweak is not
+    /// a false alarm.
     /// </summary>
     [Test]
     public async Task MarginalCostOfOneEventType_IsItsRegistrations_NotABridgeClass()
@@ -134,19 +137,27 @@ public sealed class GeneratedCodeSizeTests
     }
 
     /// <summary>
-    /// An absolute budget for a realistic file (8 event types): MEASURED at 41 lines with the
-    /// collapsed helper, 68 with the five-line block, 388 with a class per type. The budget is
-    /// exactly one line above the measured figure, so the five-line block cannot creep back
-    /// even for a single handler.
+    /// An absolute budget for a realistic file (8 event types): MEASURED at 75 lines with the
+    /// one-dispatcher shape, 41 with the collapsed per-type helper and no dispatcher, 68 with the
+    /// five-line block, 388 with a class per type. The budget is exactly one line above the
+    /// measured figure, so either regression cannot creep back even for a single handler.
     /// </summary>
     [Test]
     public async Task RealisticFile_StaysUnderTheBridgeClassBudget()
     {
         var source = GeneratedSource(8);
 
-        await Assert.That(LineCount(source)).IsLessThan(42);
-        // No per-type body may come back at all, regardless of how it is line-wrapped.
-        await Assert.That(source).DoesNotContain("Handle(");
-        await Assert.That(source).DoesNotContain("internal sealed class");
+        await Assert.That(LineCount(source)).IsLessThan(76);
+        // Exactly ONE Handle body in the whole file: the assembly's dispatcher. A second one
+        // means a per-type class came back (that is what the 388-line shape looked like).
+        await Assert.That(FixCGeneratorHarness.CountOccurrences(source, " Handle(")).IsEqualTo(1);
+        await Assert
+            .That(FixCGeneratorHarness.CountOccurrences(source, "internal sealed class"))
+            .IsEqualTo(1);
+        // ...and no DELIVERY body may come back, in any number of copies.
+        await Assert.That(source).DoesNotContain("if (envelope.Event is");
+        await Assert.That(source).DoesNotContain("TryGetServices");
+        await Assert.That(source).DoesNotContain("DomainEventEnvelope<");
+        await Assert.That(source).DoesNotContain("AggregateException");
     }
 }
