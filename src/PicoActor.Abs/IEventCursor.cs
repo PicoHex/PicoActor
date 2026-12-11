@@ -51,7 +51,7 @@ public interface IEventCursor : IAsyncDisposable
     /// belongs to the move attempt, not to what was already read (the same rule as disposal).
     /// </para>
     /// </summary>
-    IDomainEvent Current { get; }
+    IEvent Current { get; }
 
     /// <summary>
     /// The 1-based version of <see cref="Current"/> (normally equal to the position in the

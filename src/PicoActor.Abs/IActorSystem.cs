@@ -159,7 +159,7 @@ public interface IActorSystem
     /// </summary>
     ValueTask<IReadOnlyList<Guid>> FindAggregateIds(
         string firstEventType,
-        Func<IDomainEvent, bool> firstEventMatch
+        Func<IEvent, bool> firstEventMatch
     );
 
     /// <summary>
@@ -176,7 +176,7 @@ public interface IActorSystem
     /// </summary>
     ValueTask<IReadOnlyList<SagaResumeResult>> ResumeInterruptedSagasAsync<TSaga>(
         string firstEventType,
-        Func<IDomainEvent, bool>? firstEventMatch = null,
+        Func<IEvent, bool>? firstEventMatch = null,
         Action<Exception, Guid>? onItemError = null
     )
         where TSaga : SagaActor;

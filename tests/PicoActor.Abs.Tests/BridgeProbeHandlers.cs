@@ -6,11 +6,11 @@ namespace PicoActor.Abs.Tests;
 // registrations for them into PicoActor.Abs.Tests. The container-based behavior tests
 // therefore exercise emitted code end to end — not a mirror of it.
 
-internal sealed record BridgeProbeEvent(int Value) : IDomainEvent;
+internal sealed record BridgeProbeEvent(int Value) : IEvent;
 
-internal sealed record BridgeBoomEvent : IDomainEvent;
+internal sealed record BridgeBoomEvent : IEvent;
 
-internal sealed record BridgeSlowEvent : IDomainEvent;
+internal sealed record BridgeSlowEvent : IEvent;
 
 internal sealed class BridgeProbeHandler : IDomainEventSubscriber<BridgeProbeEvent>
 {
@@ -133,4 +133,4 @@ internal sealed class BridgeNoopSender : ICommandSender
 }
 
 // Declared, never subscribed: pins the silent-return path (TryGetServices → false).
-internal sealed record UnsubscribedProbeEvent : IDomainEvent;
+internal sealed record UnsubscribedProbeEvent : IEvent;

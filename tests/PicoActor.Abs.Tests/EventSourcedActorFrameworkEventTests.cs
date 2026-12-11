@@ -1,8 +1,8 @@
 namespace PicoActor.Abs.Tests;
 
-internal sealed record FrameworkProbeEvent : IDomainEvent;
+internal sealed record FrameworkProbeEvent : IEvent;
 
-internal sealed record ProbeCreated : IDomainEvent;
+internal sealed record ProbeCreated : IEvent;
 
 /// <summary>Test actor that intercepts ProbeCreated as a framework event.</summary>
 internal sealed class FrameworkFilterActor : EventSourcedActor
@@ -14,13 +14,13 @@ internal sealed class FrameworkFilterActor : EventSourcedActor
 
     protected override ValueTask<object?> OnMessageAsync(ICommand command) => default;
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         if (@event is ProbeCreated)
             MutateCount++;
     }
 
-    protected override bool TryHandleFrameworkEvent(IDomainEvent e)
+    protected override bool TryHandleFrameworkEvent(IEvent e)
     {
         if (e is ProbeCreated)
         {
@@ -48,7 +48,7 @@ public sealed class EventSourcedActorFrameworkEventTests
         // Driving it via IEventSourcedActor.GetUncommittedEvents + manual construction is
         // not possible (FlushEventsAsync is protected) — so filtering is verified through
         // ReplayEvents (public interface); the flush path is covered by the Task 3 integration tests.
-        ((IEventSourcedActor)actor).ReplayEvents(new IDomainEvent[] { new ProbeCreated() });
+        ((IEventSourcedActor)actor).ReplayEvents(new IEvent[] { new ProbeCreated() });
 
         await Assert.That(FrameworkFilterActor.MutateCount).IsEqualTo(0);
         await Assert.That(FrameworkFilterActor.FrameworkHandled).IsEqualTo(1);

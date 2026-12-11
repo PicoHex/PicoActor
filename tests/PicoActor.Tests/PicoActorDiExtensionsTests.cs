@@ -2,7 +2,7 @@ namespace PicoActor.Tests;
 
 internal sealed record DiProbeCmd : ICommand;
 
-internal sealed record DiProbeEvent(int Value) : IDomainEvent;
+internal sealed record DiProbeEvent(int Value) : IEvent;
 
 internal sealed class DiProbeActor : EventSourcedActor
 {
@@ -18,7 +18,7 @@ internal sealed class DiProbeActor : EventSourcedActor
         return default;
     }
 
-    protected override void Mutate(IDomainEvent @event) { }
+    protected override void Mutate(IEvent @event) { }
 }
 
 public sealed class PicoActorDiExtensionsTests

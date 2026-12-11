@@ -18,16 +18,16 @@ internal sealed class CountingEventStore(InMemoryEventStore inner) : IEventStore
     public ValueTask<ulong> AppendAsync(
         Guid actorId,
         ulong expectedVersion,
-        IReadOnlyList<IDomainEvent> events
+        IReadOnlyList<IEvent> events
     ) => inner.AppendAsync(actorId, expectedVersion, events);
 
-    public ValueTask<IReadOnlyList<IDomainEvent>> LoadAsync(Guid actorId)
+    public ValueTask<IReadOnlyList<IEvent>> LoadAsync(Guid actorId)
     {
         Interlocked.Increment(ref _loads);
         return inner.LoadAsync(actorId);
     }
 
-    public ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId) => inner.PeekFirstAsync(actorId);
+    public ValueTask<IEvent?> PeekFirstAsync(Guid actorId) => inner.PeekFirstAsync(actorId);
 }
 
 /// <summary>

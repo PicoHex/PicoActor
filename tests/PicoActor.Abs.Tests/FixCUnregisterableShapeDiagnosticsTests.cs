@@ -13,7 +13,7 @@ public sealed class FixCUnregisterableShapeDiagnosticsTests
         using PicoMediator.Abs;
         using System.Threading;
 
-        public record Paid(int Id) : IDomainEvent;
+        public record Paid(int Id) : IEvent;
 
         public sealed class GenericHandler<T> : IDomainEventSubscriber<Paid>
         {
@@ -27,7 +27,7 @@ public sealed class FixCUnregisterableShapeDiagnosticsTests
         using PicoMediator.Abs;
         using System.Threading;
 
-        public record Paid(int Id) : IDomainEvent;
+        public record Paid(int Id) : IEvent;
 
         public sealed class Outer<T>
         {
@@ -44,7 +44,7 @@ public sealed class FixCUnregisterableShapeDiagnosticsTests
         using PicoMediator.Abs;
         using System.Threading;
 
-        public record Paid(int Id) : IDomainEvent;
+        public record Paid(int Id) : IEvent;
 
         file sealed class FileLocalHandler : IDomainEventSubscriber<Paid>
         {
@@ -58,7 +58,7 @@ public sealed class FixCUnregisterableShapeDiagnosticsTests
         using PicoMediator.Abs;
         using System.Threading;
 
-        public record Paid(int Id) : IDomainEvent;
+        public record Paid(int Id) : IEvent;
 
         public sealed class PaidHandler : IDomainEventSubscriber<Paid>
         {
@@ -72,7 +72,7 @@ public sealed class FixCUnregisterableShapeDiagnosticsTests
         using PicoMediator.Abs;
         using System.Threading;
 
-        public record Paid(int Id) : IDomainEvent;
+        public record Paid(int Id) : IEvent;
 
         public sealed class PrivateCtorHandler : IDomainEventSubscriber<Paid>
         {

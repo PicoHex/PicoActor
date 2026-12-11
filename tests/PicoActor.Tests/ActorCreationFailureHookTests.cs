@@ -21,7 +21,7 @@ internal sealed class CreationHookProbeActor : EventSourcedActor
     protected override ValueTask<object?> OnMessageAsync(ICommand command) =>
         throw new InvalidOperationException("creation boom");
 
-    protected override void Mutate(IDomainEvent @event) { }
+    protected override void Mutate(IEvent @event) { }
 
     protected override ValueTask OnReadyAsync()
     {

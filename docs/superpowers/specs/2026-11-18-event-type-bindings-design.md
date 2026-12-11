@@ -34,7 +34,7 @@ Two independent gaps hide behind it, and **both must be closed for the feature t
    would fail on the **first write** with `InvalidOperationException: No serializer/deserializer registered for
    PicoActor.Abs.SagaCompleted`.
 
-## Why an interface base (`TEventBase = IDomainEvent`) is not an option
+## Why an interface base (`TEventBase = IEvent`) is not an option
 
 `[PicoDerivedType]` is `AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct)` — it cannot be placed on an
 interface at all, and it may only name types that genuinely derive from the base. Registration by inheritance is the
@@ -47,10 +47,10 @@ coupling being broken; it cannot span an ownership boundary.
 ```csharp
 public sealed class EventTypeBindings
 {
-    public EventTypeBindings Add<T>(string tag) where T : class, IDomainEvent;   // routing only (see D2b)
+    public EventTypeBindings Add<T>(string tag) where T : class, IEvent;   // routing only (see D2b)
     public int RegisteredCount { get; }        // every binding on this options instance
     public int FrameworkDefaultCount { get; }  // framework defaults APPLIED (0..2)
-    internal bool TryAddDefault<T>(string tag) where T : class, IDomainEvent;    // TryAdd semantics
+    internal bool TryAddDefault<T>(string tag) where T : class, IEvent;    // TryAdd semantics
 }
 
 public sealed class JsonlEventStoreOptions
@@ -183,7 +183,7 @@ Dispatch: tag found and bound → that binding's closed generic; otherwise → t
 | read a line with no `$type` (or not first) | existing `FormatException` |
 | two bindings with the same tag, or one type bound twice with different tags | `InvalidOperationException` **at the `Add` call** (the offending line fails, never a later construction) |
 | a bound type assignable to `TEventBase` | `InvalidOperationException` at construction, **before the bindings are frozen** — so the options instance stays usable, and the message's only remedy is to delete that `Add` line |
-| `TEventBase` is `IDomainEvent` (or another type the framework defaults are assignable to) | `InvalidOperationException` at construction: interface bases cannot carry `[PicoDerivedType]`; use a class base |
+| `TEventBase` is `IEvent` (or another type the framework defaults are assignable to) | `InvalidOperationException` at construction: interface bases cannot carry `[PicoDerivedType]`; use a class base |
 | `Add` after a store froze the bindings | `InvalidOperationException` naming the construction that froze them |
 
 A line whose tag **is** bound but whose payload does not fit it is wrapped with a **binding-specific** message (the
@@ -282,7 +282,7 @@ persistent store, `Result` must stay `null`.
 | `Bnd9_BoundTypeWithoutGeneratedSerializer_IsRefusedOnFirstWrite` | a bound type with no marker/call → `InvalidOperationException` naming `[GenerateSerializer]`, and no file created |
 | `Bnd10_IdOnly_And_TypePrefix_Agree` | both formats round-trip the same mixed batch |
 | `Bnd11_UnknownPrefix_IsReachableById_NotByType` | `unknown-<id>.jsonl` carrying `"$type":"PicoActorSagaCompleted"`: `LoadAsync(id)` returns it; `ListAggregateIdsAsync("SagaCompleted")` does not; `ForeignFormatFiles == 0`; no Warning; no throw |
-| `Bnd12_InterfaceBase_IsRefusedAtConstruction` | `JsonlEventStore<IDomainEvent>` → `InvalidOperationException` explaining that an interface cannot carry the registration |
+| `Bnd12_InterfaceBase_IsRefusedAtConstruction` | `JsonlEventStore<IEvent>` → `InvalidOperationException` explaining that an interface cannot carry the registration |
 | `Bnd13_NonFirstDiscriminator_IsTreatedAsAbsent` | `{"Result":null,"$type":"PicoActorSagaCompleted"}` → existing `FormatException` (documented) |
 | `Bnd14_ConsumerOverrideWins` | `options.EventTypeBindings.Add<SagaCompleted>("Acme")` before construction: store uses `Acme`, `FrameworkDefaultCount == 1` |
 | `Bnd15_NullResult_RoundTrips_NonNullFailsLoudly` | `Result = null` round-trips; `Result = "boom"` throws and writes **no file** (the serializer limitation, pinned so it changes loudly) |

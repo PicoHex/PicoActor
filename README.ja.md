@@ -36,7 +36,7 @@ AOT互換のインメモリ Actor フレームワーク。Event Sourcing 対応�
 ID、シングルスレッド消費ループを持ちます。コマンドは `Send`（fire-and-forget）
 または `AskAsync`（リクエスト-リプライ）で配信されます。
 
-PicoActor は**メッセージ駆動**です：すべての相互作用はメッセージです。コマンド（`ICommand`）はメールボックス経由で配信される宛先指定メッセージ（1:1、応答は任意）であり、ドメインイベント（`IDomainEvent`）は PicoMediator 経由で公開されるブロードキャストメッセージ（1:N、応答なし）です。イベントもメッセージです——集約をまたぐ協調パターンは単一のループのみ：イベント → サブスクライバー → 翻訳されたコマンド → メールボックス。これ以外にアクターと相互作用する方法はありません。
+PicoActor は**メッセージ駆動**です：すべての相互作用はメッセージです。コマンド（`ICommand`）はメールボックス経由で配信される宛先指定メッセージ（1:1、応答は任意）であり、ドメインイベント（`IEvent`）は PicoMediator 経由で公開されるブロードキャストメッセージ（1:N、応答なし）です。イベントもメッセージです——集約をまたぐ協調パターンは単一のループのみ：イベント → サブスクライバー → 翻訳されたコマンド → メールボックス。これ以外にアクターと相互作用する方法はありません。
 
 Event Sourcing Actor は**Persist-then-Mutate**（永続化してから変更）に従います：
 `OnMessageAsync → RaiseEvent → IEventStore に永続化 → Mutate 状態`。
@@ -104,7 +104,7 @@ var rebuilt = await system.GetAsync<Counter>(counter.Id);
 | `IActor` | 基本インターフェース——`Id`（UUID v7）を提供 |
 | `IActorSystem` | ランタイム契約——Register、CreateAsync、FindAggregateIds、GetAsync、Send、AskAsync、StopAsync、RequestStop、StopAllAsync、ExecuteSaga、ResumeInterruptedSagasAsync |
 | `ICommand` | コマンド用マーカーインターフェース |
-| `IDomainEvent` | ドメインイベント用マーカーインターフェース |
+| `IEvent` | ドメインイベント用マーカーインターフェース |
 | `IEventSourcedActor` | オプショナル——Version、ReplayEvents、CommitEvents |
 | `IEventStore` | 永続化契約——AppendAsync（楽観的並行性）、LoadAsync、PeekFirstAsync |
 | `Actor` | 抽象基底クラス——メールボックス、消費ループ、SignalReady、StopAsync |
@@ -168,7 +168,7 @@ public sealed class Counter : EventSourcedActor
         return default;
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         switch (@event)
         {
@@ -303,7 +303,7 @@ using PicoActor.EventStore.Jsonl;
 // append throws.
 [PicoDerivedType(typeof(CounterCreated), "counter-created")]
 [PicoDerivedType(typeof(CounterIncremented), "counter-incremented")]
-public abstract record CounterEvent : IDomainEvent;
+public abstract record CounterEvent : IEvent;
 
 public sealed record CounterCreated(int Initial) : CounterEvent;
 
@@ -404,7 +404,7 @@ var system = new ActorSystem(new ActorSystemOptions { EventStore = store });
 
 #### Framework events (event type bindings)（フレームワークイベントの型バインディング）
 
-`SagaCompleted`/`SagaFailed` は `sealed` で、あなたの `TEventBase` ではなく `IDomainEvent` を実装しているため、
+`SagaCompleted`/`SagaFailed` は `sealed` で、あなたの `TEventBase` ではなく `IEvent` を実装しているため、
 saga ストリームにはシリアライザが一度も見たことのない型が入ります。`JsonlEventStoreOptions.EventTypeBindings`
 はフレームワークイベントを同じ store にルーティングします。フレームワークは
 `SagaCompleted → PicoActorSagaCompleted` と `SagaFailed → PicoActorSagaFailed` を事前登録しており（`TryAdd`
@@ -438,7 +438,7 @@ saga ストリームにはシリアライザが一度も見たことのない型
   `options.EventTypeBindings.Add<T>(tag)` を呼びます。コンストラクタはこの表を**凍結してコピー**するため、
   後からの `Add` は黙って無視されるのではなく例外になります。1 つの型に tag は 1 つ、1 つの tag が指す型も
   1 つだけです（同じ組の再呼び出しは no-op、ただし**凍結前**のみ。tag は非空で、引用符・バックスラッシュ・
-  制御文字を含みません）。フレームワークイベントを包含してしまう基底型（`IDomainEvent` そのものなど）は
+  制御文字を含みません）。フレームワークイベントを包含してしまう基底型（`IEvent` そのものなど）は
   構築時に拒否されます——それらは通常イベントと bound イベントの両方になってしまうからです。`TEventBase`
   に代入可能な bound 型も同様に拒否されます。`with` がコピーするのは**参照**です——クローンと元は凍結状態
   を含めて同じ表を共有するため、クローン側の `Add` は例外になり、*別の* store を名指しします。独立した表が
@@ -510,7 +510,7 @@ public sealed class OrderSaga : SagaActor
         return null;
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         switch (@event)
         {
@@ -635,19 +635,19 @@ container.AddPicoActor(cfg);
 public sealed class PostgresEventStore : IEventStore
 {
     public ValueTask<ulong> AppendAsync(Guid actorId, ulong expectedVersion,
-        IReadOnlyList<IDomainEvent> events) { /* 同時実行チェック付き INSERT */ }
+        IReadOnlyList<IEvent> events) { /* 同時実行チェック付き INSERT */ }
 
-    public ValueTask<IReadOnlyList<IDomainEvent>> LoadAsync(Guid actorId)
+    public ValueTask<IReadOnlyList<IEvent>> LoadAsync(Guid actorId)
     { /* バージョン順 SELECT */ }
 
-    public ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId)
+    public ValueTask<IEvent?> PeekFirstAsync(Guid actorId)
     { /* 最初のイベント取得（復旧列挙） */ }
 }
 ```
 
 ### イベント流出(PicoMediator)
 
-`IDomainEvent : IEvent`——ドメインイベントは PicoMediator の一級市民通知。persist+mutate の後、フレームワークは**コンテキストエンベロープ**として `IDomainEventPublisher` フック経由で公開します;replay(リカバリ)は再公開しません。
+`IEvent : IEvent`——ドメインイベントは PicoMediator の一級市民通知。persist+mutate の後、フレームワークは**コンテキストエンベロープ**として `IDomainEventPublisher` フック経由で公開します;replay(リカバリ)は再公開しません。
 
 `MediatorDomainEventPublisher` はすぐ使えるアダプタ:各イベントを `DomainEventEnvelope(actorId, version, event)` にラップしてイベントごとに `Publish<DomainEventEnvelope>`(コンパイル時ジェネリック、AOT 安全)、イベントごとに分離——1 つのサブスクライバ失敗が後続イベントを妨げません。
 
@@ -737,7 +737,7 @@ var system = (IActorSystem)scope.GetService(typeof(IActorSystem));
 
 | パッケージ | ターゲット | 説明 |
 |---------|--------|-------------|
-| [PicoActor.Abs](https://www.nuget.org/packages/PicoActor.Abs) | `net11.0` | コア抽象：`IActor`、`IActorSystem`、`ICommand`、`IDomainEvent`、`IEventStore`、`Actor`、`EventSourcedActor`、`SagaActor`——さらにサブスクリプション型（`IDomainEventSubscriber<TEvent>`、`DomainEventEnvelope`、`ICommandSender`）と内蔵 `PicoActor.Gen` アナライザー（declare-and-subscribe） |
+| [PicoActor.Abs](https://www.nuget.org/packages/PicoActor.Abs) | `net11.0` | コア抽象：`IActor`、`IActorSystem`、`ICommand`、`IEvent`、`IEventStore`、`Actor`、`EventSourcedActor`、`SagaActor`——さらにサブスクリプション型（`IDomainEventSubscriber<TEvent>`、`DomainEventEnvelope`、`ICommandSender`）と内蔵 `PicoActor.Gen` アナライザー（declare-and-subscribe） |
 | [PicoActor](https://www.nuget.org/packages/PicoActor) | `net11.0` | ランタイム：`ActorSystem`、`MediatorDomainEventPublisher`（エンベロープイベント流出）、PicoDI 統合（`AddPicoActor` が IMediator + ICommandSender を自動配線） |
 | [PicoActor.EventStore.InMemory](https://www.nuget.org/packages/PicoActor.EventStore.InMemory) | `net11.0` | インメモリストア（`InMemoryEventStore`、v2026.9 で `PicoActor` から分離）+ `AddPicoActorInMemoryStore()` |
 | [PicoActor.EventStore.Jsonl](https://www.nuget.org/packages/PicoActor.EventStore.Jsonl) | `net11.0` | 永続 JSONL イベントストア：追記専用、楽観的同時実行制御、`IEventLogReader` 経由のテールのみ再構築、アトミックなスナップショット sidecar、AOT 安全（PicoJetson）——同梱の `PICOSTORE001` 登録アナライザ付き |

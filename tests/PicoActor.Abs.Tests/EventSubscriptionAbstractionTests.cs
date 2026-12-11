@@ -1,6 +1,6 @@
 namespace PicoActor.Abs.Tests;
 
-internal sealed record SubscriptionSampleEvent(int Value) : IDomainEvent;
+internal sealed record SubscriptionSampleEvent(int Value) : IEvent;
 
 public sealed class EventSubscriptionAbstractionTests
 {
@@ -17,13 +17,16 @@ public sealed class EventSubscriptionAbstractionTests
     }
 
     [Test]
-    public async Task TransportEnvelope_IsIEventButNotIDomainEvent()
+    public async Task TransportEnvelope_IsNotificationButNotEvent()
     {
+        // The envelope is broadcastable but is NOT a fact: it must never be appendable to an
+        // event stream. That partition is now expressed by INotification vs IEvent (it used to
+        // need IDomainEvent for it), so this pins the narrower half.
         var e = new SubscriptionSampleEvent(5);
         var envelope = new DomainEventEnvelope(Guid.CreateVersion7(), 1ul, e);
 
-        await Assert.That(envelope).IsAssignableTo<IEvent>();
-        await Assert.That((object)envelope is IDomainEvent).IsFalse();
+        await Assert.That(envelope).IsAssignableTo<INotification>();
+        await Assert.That((object)envelope is IEvent).IsFalse();
         await Assert.That(ReferenceEquals(envelope.Event, e)).IsTrue();
     }
 

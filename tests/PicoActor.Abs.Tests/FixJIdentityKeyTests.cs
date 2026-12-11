@@ -22,9 +22,9 @@ public sealed class FixJIdentityKeyTests
 
         namespace Shop
         {
-            public record Paid(int Id) : IDomainEvent;
+            public record Paid(int Id) : IEvent;
 
-            public record Shipped(int Id) : IDomainEvent;
+            public record Shipped(int Id) : IEvent;
 
             public sealed class TwoEventHandler
                 : IDomainEventSubscriber<Paid>, IDomainEventSubscriber<Shipped>

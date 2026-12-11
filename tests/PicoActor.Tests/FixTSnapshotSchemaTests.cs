@@ -19,9 +19,9 @@ public sealed class FixTSnapshotSchemaTests
 
     internal sealed record SchemaGet : ICommand;
 
-    internal sealed record SchemaValueSet(int Value) : IDomainEvent;
+    internal sealed record SchemaValueSet(int Value) : IEvent;
 
-    internal sealed record SchemaValueAdded(int Delta) : IDomainEvent;
+    internal sealed record SchemaValueAdded(int Delta) : IEvent;
 
     /// <summary>
     /// Counter aggregate whose payload is an <see cref="int"/>. The tag is settable so a
@@ -72,7 +72,7 @@ public sealed class FixTSnapshotSchemaTests
             }
         }
 
-        protected override void Mutate(IDomainEvent e)
+        protected override void Mutate(IEvent e)
         {
             MutateCalls++;
             if (e is SchemaValueSet s)

@@ -42,7 +42,7 @@ public sealed class GeneratedCodeSizeTests
                 .Range(0, eventTypes)
                 .Select(i =>
                     $$"""
-                    public record Ev{{i}}(int Id) : IDomainEvent;
+                    public record Ev{{i}}(int Id) : IEvent;
 
                     public sealed class Ev{{i}}Handler : IDomainEventSubscriber<Ev{{i}}>
                     {

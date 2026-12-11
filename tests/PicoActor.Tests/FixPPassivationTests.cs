@@ -23,9 +23,9 @@ internal sealed record FixPGetValue : ICommand;
 
 internal sealed record FixPNoOp : ICommand;
 
-internal sealed record FixPCreated : IDomainEvent;
+internal sealed record FixPCreated : IEvent;
 
-internal sealed record FixPIncremented(int Delta) : IDomainEvent;
+internal sealed record FixPIncremented(int Delta) : IEvent;
 
 /// <summary>
 /// Parks the actor's turn until the test releases it: models a handler that is
@@ -67,7 +67,7 @@ internal sealed class FixPCounter : EventSourcedActor
         }
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         if (@event is FixPIncremented incremented)
             _value += incremented.Delta;
@@ -86,7 +86,7 @@ internal sealed record FixPSagaReply(string Value) : ICommand;
 
 internal sealed record FixPSagaName : ICommand;
 
-internal sealed record FixPSagaStarted(string Name) : IDomainEvent;
+internal sealed record FixPSagaStarted(string Name) : IEvent;
 
 internal sealed class FixPWaitingSaga : SagaActor
 {
@@ -113,7 +113,7 @@ internal sealed class FixPWaitingSaga : SagaActor
     /// <summary>Still waiting for the outside world: recovery has nothing to advance.</summary>
     protected override ValueTask ResumeAsync() => default;
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         if (@event is FixPSagaStarted started)
             _name = started.Name;

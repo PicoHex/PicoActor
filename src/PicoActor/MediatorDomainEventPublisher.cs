@@ -22,11 +22,7 @@ public sealed class MediatorDomainEventPublisher : IDomainEventPublisher
         _logger = logger;
     }
 
-    public async ValueTask PublishAsync(
-        Guid actorId,
-        ulong version,
-        IReadOnlyList<IDomainEvent> events
-    )
+    public async ValueTask PublishAsync(Guid actorId, ulong version, IReadOnlyList<IEvent> events)
     {
         foreach (var e in events)
         {

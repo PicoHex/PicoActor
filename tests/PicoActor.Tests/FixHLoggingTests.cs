@@ -82,7 +82,7 @@ public sealed class FixHLoggingTests
         var log = new FixBPoisonLogSink();
         log.Arm();
 
-        var store = new FixBBlockingAppendStore(Array.Empty<IDomainEvent>());
+        var store = new FixBBlockingAppendStore(Array.Empty<IEvent>());
         var system = new ActorSystem(new ActorSystemOptions { EventStore = store, Logger = log });
         system.Register<FixBOwnershipActor>(cmd => new FixBOwnershipActor((FixBCreate)cmd));
 

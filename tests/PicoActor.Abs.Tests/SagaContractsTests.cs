@@ -6,7 +6,7 @@ public sealed class SagaContractsTests
     public async Task SagaCompleted_IsDomainEvent_WithResult()
     {
         var e = new SagaCompleted("done");
-        await Assert.That(e).IsAssignableTo<IDomainEvent>();
+        await Assert.That(e).IsAssignableTo<IEvent>();
         await Assert.That(e.Result).IsEqualTo("done");
     }
 
@@ -14,7 +14,7 @@ public sealed class SagaContractsTests
     public async Task SagaFailed_IsDomainEvent_WithReason()
     {
         var e = new SagaFailed("InvalidOperationException: boom");
-        await Assert.That(e).IsAssignableTo<IDomainEvent>();
+        await Assert.That(e).IsAssignableTo<IEvent>();
         await Assert.That(e.Reason).IsEqualTo("InvalidOperationException: boom");
     }
 

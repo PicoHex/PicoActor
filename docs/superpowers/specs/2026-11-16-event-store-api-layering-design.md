@@ -12,8 +12,8 @@ One public interface, `IEventStore`, carries three audiences and one prescriptiv
 | Member | Who uses it | What it forces |
 |---|---|---|
 | `AppendAsync(id, expectedVersion, events)` | the actor write path (runtime) | — |
-| `LoadAsync(id) → IReadOnlyList<IDomainEvent>` | the rebuild path **and** tools/projections | every store must produce a `Count`-known, index-addressable, fully deserialized list |
-| `PeekFirstAsync(id) → IDomainEvent?` | `FindAggregateIds` (`ActorSystem.cs:863`) and `ResumeInterruptedSagasAsync` (`:891`) | — |
+| `LoadAsync(id) → IReadOnlyList<IEvent>` | the rebuild path **and** tools/projections | every store must produce a `Count`-known, index-addressable, fully deserialized list |
+| `PeekFirstAsync(id) → IEvent?` | `FindAggregateIds` (`ActorSystem.cs:863`) and `ResumeInterruptedSagasAsync` (`:891`) | — |
 
 Tools really do call `LoadAsync` (not the enumerators): `SessionStreamFactSource.ReadOneAsync`
 (`ArchiveSweepSvc.cs:122`), `BranchOutcome.cs:86`, `KernelBootSvc.cs:883`,
@@ -97,7 +97,7 @@ contradicting "existing stores keep compiling", and keeps full deserialization.
 // Runtime write port.
 public interface IEventStore
 {
-    ValueTask<ulong> AppendAsync(Guid actorId, ulong expectedVersion, IReadOnlyList<IDomainEvent> events);
+    ValueTask<ulong> AppendAsync(Guid actorId, ulong expectedVersion, IReadOnlyList<IEvent> events);
 }
 
 // Read port.
@@ -111,7 +111,7 @@ public interface IEventLogReader
     ValueTask<IEventCursor> OpenAsync(Guid actorId, ulong fromVersion, CancellationToken ct = default);
 
     /// The first deserializable event (version 1), or null.
-    ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId, CancellationToken ct = default);
+    ValueTask<IEvent?> PeekFirstAsync(Guid actorId, CancellationToken ct = default);
 }
 
 public interface IEventCursor : IAsyncDisposable
@@ -120,7 +120,7 @@ public interface IEventCursor : IAsyncDisposable
     /// cursor will yield from. The rollback guard and the tail check both use this value.
     ulong End { get; }
 
-    IDomainEvent Current { get; }      // valid only after a successful MoveNextAsync
+    IEvent Current { get; }      // valid only after a successful MoveNextAsync
     ulong CurrentVersion { get; }      // 1-based, strictly ascending
     ValueTask<bool> MoveNextAsync(CancellationToken ct = default);
 }
@@ -216,7 +216,7 @@ implement the reader first (including `JsonRpcStoreBinding`, or its retirement).
 cursor = OpenAsync(id, v + 1)            // v = 0 when there is no usable snapshot
 if cursor.End == 0: dispose; return default       // NO rebuildFactory call (unchanged)
 
-tail = drain(cursor)                     // List<IDomainEvent>, tail only
+tail = drain(cursor)                     // List<IEvent>, tail only
 if v > cursor.End or v + tail.Count != cursor.End:
     dispose
     all = drain(OpenAsync(id, 1))        // the full replay is a SECOND open
@@ -226,9 +226,9 @@ if v > cursor.End or v + tail.Count != cursor.End:
 ReplayEventsFrom(v, tail)
 ```
 
-- The runtime **drains the cursor into a `List<IDomainEvent>`** before replaying: the actor
-  contract (`ReplayEventsFrom(ulong, IReadOnlyList<IDomainEvent>)`,
-  `ReplayEvents(IReadOnlyList<IDomainEvent>)`, `Version = baseVersion + events.Count`) is
+- The runtime **drains the cursor into a `List<IEvent>`** before replaying: the actor
+  contract (`ReplayEventsFrom(ulong, IReadOnlyList<IEvent>)`,
+  `ReplayEvents(IReadOnlyList<IEvent>)`, `Version = baseVersion + events.Count`) is
   unchanged. The goal is "no **full-stream** materialization": the head is not turned into
   domain events, the tail is materialized. `ISnapshotableActor` gains no cursor overload.
 - The empty check happens **before** `rebuildFactory()` on **every** open: the first one
@@ -264,7 +264,7 @@ unchanged, so no implementer breaks.
   `OpenAsync(0)` throws `ArgumentOutOfRangeException`.
 - **Runtime prefers the cursor**: a store whose `LoadAsync` throws but whose reader works —
   rebuild succeeds.
-- **Tail-only cost**: a probe cursor that counts constructed `IDomainEvent` instances — a
+- **Tail-only cost**: a probe cursor that counts constructed `IEvent` instances — a
   rebuild with a snapshot at `V` constructs exactly `End - V` events and classifies the head
   **once** (a counter for classification passes == 1).
 - **Rollback guard (no throw)**: a reader reporting `End` smaller than the snapshot version →

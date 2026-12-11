@@ -15,7 +15,7 @@ namespace PicoActor.Abs;
 /// </summary>
 public abstract class EventSourcedActor : Actor, IEventSourcedActor, ISnapshotableActor
 {
-    private readonly List<IDomainEvent> _events = new();
+    private readonly List<IEvent> _events = new();
 
     /// <inheritdoc/>
     public ulong Version { get; protected set; }
@@ -98,7 +98,7 @@ public abstract class EventSourcedActor : Actor, IEventSourcedActor, ISnapshotab
     /// Called by subclasses within OnMessageAsync.
     /// </summary>
     protected void RaiseEvent<T>(T @event)
-        where T : notnull, IDomainEvent
+        where T : notnull, IEvent
     {
         _events.Add(@event);
         Version++;
@@ -112,7 +112,7 @@ public abstract class EventSourcedActor : Actor, IEventSourcedActor, ISnapshotab
     /// un-applied, so the actor is stopped (fail loud) instead of continuing with
     /// untrusted state or retrying the leaked batch on the next flush.
     /// </summary>
-    protected abstract void Mutate(IDomainEvent @event);
+    protected abstract void Mutate(IEvent @event);
 
     /// <summary>
     /// Framework event handling hook: when it returns true, the event is handled
@@ -121,7 +121,7 @@ public abstract class EventSourcedActor : Actor, IEventSourcedActor, ISnapshotab
     /// handle SagaCompleted/SagaFailed. Effective on both paths:
     /// FlushEventsAsync (after persistence) and ReplayEvents (recovery).
     /// </summary>
-    protected virtual bool TryHandleFrameworkEvent(IDomainEvent @event) => false;
+    protected virtual bool TryHandleFrameworkEvent(IEvent @event) => false;
 
     /// <summary>
     /// May the runtime reclaim this instance's materialized state while it is idle, and rebuild
@@ -594,7 +594,7 @@ public abstract class EventSourcedActor : Actor, IEventSourcedActor, ISnapshotab
 
     void IEventSourcedActor.CommitEvents() => ClearEvents();
 
-    void IEventSourcedActor.ReplayEvents(IReadOnlyList<IDomainEvent> events) =>
+    void IEventSourcedActor.ReplayEvents(IReadOnlyList<IEvent> events) =>
         // ReplayEventsFrom(0, ...) IS the historical full replay: same clear, same Mutate
         // loop, Version = events.Count.
         ReplayEventsFrom(0, events);
@@ -675,17 +675,15 @@ public abstract class EventSourcedActor : Actor, IEventSourcedActor, ISnapshotab
         return true;
     }
 
-    void ISnapshotableActor.ReplayEventsFrom(
-        ulong baseVersion,
-        IReadOnlyList<IDomainEvent> events
-    ) => ReplayEventsFrom(baseVersion, events);
+    void ISnapshotableActor.ReplayEventsFrom(ulong baseVersion, IReadOnlyList<IEvent> events) =>
+        ReplayEventsFrom(baseVersion, events);
 
     /// <summary>
     /// Replay <paramref name="events"/> on top of <paramref name="baseVersion"/> (0 = the
     /// full stream). Snapshot-accelerated recovery restores the payload first and passes the
     /// snapshot's version here, so only the events after it reach <see cref="Mutate"/>.
     /// </summary>
-    private void ReplayEventsFrom(ulong baseVersion, IReadOnlyList<IDomainEvent> events)
+    private void ReplayEventsFrom(ulong baseVersion, IReadOnlyList<IEvent> events)
     {
         // One marker for both paths: everything replayed is a recovery, including the tail
         // of a snapshot restore, so subclasses skip their O(n) per-event effects either way.

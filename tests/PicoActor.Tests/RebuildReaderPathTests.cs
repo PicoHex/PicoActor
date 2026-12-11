@@ -62,15 +62,15 @@ internal class ReaderOnlyStore
     public ValueTask<ulong> AppendAsync(
         Guid actorId,
         ulong expectedVersion,
-        IReadOnlyList<IDomainEvent> events
+        IReadOnlyList<IEvent> events
     ) => _inner.AppendAsync(actorId, expectedVersion, events);
 
     /// <summary>The parameterless read is the RUNTIME FALLBACK: a reader store must never use it.</summary>
-    public ValueTask<IReadOnlyList<IDomainEvent>> LoadAsync(Guid actorId) =>
+    public ValueTask<IReadOnlyList<IEvent>> LoadAsync(Guid actorId) =>
         throw new NotSupportedException("reader-only probe");
 
     /// <summary>The fallback first-event read: recovery enumeration must use the reader instead.</summary>
-    public ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId) =>
+    public ValueTask<IEvent?> PeekFirstAsync(Guid actorId) =>
         throw new NotSupportedException("reader-only probe");
 
     // ── IEventStoreEnumerator ──────────────────────────────────────────────
@@ -96,7 +96,7 @@ internal class ReaderOnlyStore
     public ValueTask<ulong> GetVersionAsync(Guid actorId, CancellationToken ct = default) =>
         _inner.GetVersionAsync(actorId, ct);
 
-    public ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId, CancellationToken ct = default) =>
+    public ValueTask<IEvent?> PeekFirstAsync(Guid actorId, CancellationToken ct = default) =>
         InnerReader.PeekFirstAsync(actorId, ct);
 
     public async ValueTask<IEventCursor> OpenAsync(
@@ -154,7 +154,7 @@ internal sealed class ProbeCursor(
 
     public ulong End => end;
 
-    public IDomainEvent Current => inner.Current;
+    public IEvent Current => inner.Current;
 
     public ulong CurrentVersion => inner.CurrentVersion;
 
@@ -186,7 +186,7 @@ internal sealed class JournalledCursor(
 {
     public ulong End => inner.End;
 
-    public IDomainEvent Current => inner.Current;
+    public IEvent Current => inner.Current;
 
     public ulong CurrentVersion => inner.CurrentVersion;
 

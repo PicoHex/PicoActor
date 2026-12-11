@@ -6,8 +6,7 @@ namespace PicoActor.Tests;
 /// A list that records which indices are read, standing in for a store whose indexer
 /// deserializes on demand: a rebuild that only replays the tail must never touch the head.
 /// </summary>
-internal sealed class IndexProbeList(IReadOnlyList<IDomainEvent> inner)
-    : IReadOnlyList<IDomainEvent>
+internal sealed class IndexProbeList(IReadOnlyList<IEvent> inner) : IReadOnlyList<IEvent>
 {
     private readonly List<int> _accessed = new();
 
@@ -20,7 +19,7 @@ internal sealed class IndexProbeList(IReadOnlyList<IDomainEvent> inner)
         }
     }
 
-    public IDomainEvent this[int index]
+    public IEvent this[int index]
     {
         get
         {
@@ -32,7 +31,7 @@ internal sealed class IndexProbeList(IReadOnlyList<IDomainEvent> inner)
 
     public int Count => inner.Count;
 
-    public IEnumerator<IDomainEvent> GetEnumerator()
+    public IEnumerator<IEvent> GetEnumerator()
     {
         for (var i = 0; i < inner.Count; i++)
             yield return this[i];
@@ -52,7 +51,7 @@ internal sealed class TailProbeStore : IEventStore, IEventStoreSnapshot
 
     public IndexProbeList? LastLoaded { get; private set; }
 
-    public async ValueTask<IReadOnlyList<IDomainEvent>> LoadAsync(Guid actorId)
+    public async ValueTask<IReadOnlyList<IEvent>> LoadAsync(Guid actorId)
     {
         var events = await _inner.LoadAsync(actorId).ConfigureAwait(false);
         LastLoaded = new IndexProbeList(events);
@@ -62,10 +61,10 @@ internal sealed class TailProbeStore : IEventStore, IEventStoreSnapshot
     public ValueTask<ulong> AppendAsync(
         Guid actorId,
         ulong expectedVersion,
-        IReadOnlyList<IDomainEvent> events
+        IReadOnlyList<IEvent> events
     ) => _inner.AppendAsync(actorId, expectedVersion, events);
 
-    public ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId) => _inner.PeekFirstAsync(actorId);
+    public ValueTask<IEvent?> PeekFirstAsync(Guid actorId) => _inner.PeekFirstAsync(actorId);
 
     public ValueTask<ActorSnapshot?> LoadSnapshotAsync(
         Guid actorId,

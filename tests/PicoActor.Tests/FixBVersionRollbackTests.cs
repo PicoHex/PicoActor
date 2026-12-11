@@ -15,7 +15,7 @@ internal sealed record FixBLeakThenThrow : ICommand;
 
 internal sealed record FixBLeakOk : ICommand;
 
-internal sealed record FixBLeakEvent(int Value) : IDomainEvent;
+internal sealed record FixBLeakEvent(int Value) : IEvent;
 
 /// <summary>
 /// Actor whose throwing dispatch has already "cleaned up" its staged events with
@@ -42,7 +42,7 @@ internal sealed class FixBCommitThenThrowActor : EventSourcedActor
         }
     }
 
-    protected override void Mutate(IDomainEvent @event) { }
+    protected override void Mutate(IEvent @event) { }
 }
 
 public sealed class FixBVersionRollbackTests

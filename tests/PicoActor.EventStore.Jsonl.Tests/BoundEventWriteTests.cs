@@ -130,7 +130,7 @@ public sealed class BoundEventWriteTests
         var store = new JsonlEventStore<ConformanceEvent>(temp.Root);
         var id = Guid.NewGuid();
 
-        // ForeignEvent implements IDomainEvent only: it is neither a ConformanceEvent nor a bound type,
+        // ForeignEvent implements IEvent only: it is neither a ConformanceEvent nor a bound type,
         // so the store has no route for it in either direction.
         var error = await CaptureAsync(async () =>
         {
@@ -190,7 +190,7 @@ public sealed class BoundEventWriteTests
         var idOnly = new JsonlEventStore<ConformanceEvent>(idOnlyRoot.Root);
         var typePrefix = new JsonlEventStore<ConformanceEvent>(typePrefixRoot.Root, TypePrefix());
 
-        IDomainEvent[] batch = [new SSnapshotAdded(7), new SagaCompleted(null)];
+        IEvent[] batch = [new SSnapshotAdded(7), new SagaCompleted(null)];
 
         var idOnlyVersion = await idOnly.AppendAsync(id, 0, batch);
         var prefixVersion = await typePrefix.AppendAsync(id, 0, batch);
@@ -490,7 +490,7 @@ public sealed class BoundEventWriteTests
         // The `{}` row is MilestoneReached's own generated writer (Bnd1b pins that exact path).
         _ = JsonSerializer.SerializeToUtf8Bytes(new MilestoneReached());
 
-        (string Label, IDomainEvent Event, string Expected)[] cases =
+        (string Label, IEvent Event, string Expected)[] cases =
         [
             (
                 "generated memberless payload ({}):",
@@ -691,14 +691,14 @@ public sealed class BoundEventWriteTests
 /// A memberless event a CONSUMER might bind (D2's zero-member payload case). Declared here on purpose:
 /// it is not a store type, and the test above is the consumer of its serializer.
 /// </summary>
-public sealed record MilestoneReached : IDomainEvent;
+public sealed record MilestoneReached : IEvent;
 
 /// <summary>
 /// A bound type whose own serializer writes a JSON ARRAY (Bnd18). A consumer reaches this shape with one
 /// public call — <c>JsonSerializer.RegisterCustom</c> — which is why the store's payload guard is a
 /// reachable refusal and not an unreachable invariant.
 /// </summary>
-public sealed record ArrayPayloadEvent : IDomainEvent;
+public sealed record ArrayPayloadEvent : IEvent;
 
 /// <summary>
 /// A bound type whose own writer is the TEST's (Bnd18b/Bnd18c):
@@ -708,7 +708,7 @@ public sealed record ArrayPayloadEvent : IDomainEvent;
 /// <c>{}</c> plus a newline, an object behind leading blanks) are exactly the ones the splice must
 /// survive: a downstream serializer is free to pretty-print.
 /// </summary>
-public sealed record ShapedPayloadEvent(string Payload) : IDomainEvent;
+public sealed record ShapedPayloadEvent(string Payload) : IEvent;
 
 /// <summary>Writes <c>[1,2]</c> for every <see cref="ArrayPayloadEvent"/>.</summary>
 internal sealed class ArrayPayloadSerializer : ISerializer<ArrayPayloadEvent>

@@ -3,7 +3,7 @@ using Microsoft.CodeAnalysis.CSharp;
 
 namespace PicoActor.Abs.Tests;
 
-// A struct domain event is legal IDomainEvent (nothing constrains it to reference types), so a
+// A struct domain event is legal IEvent (nothing constrains it to reference types), so a
 // consumer may declare one and subscribe to it. The generic bridge must accept it exactly as
 // the old per-type bridge did — otherwise the refactor narrows a public capability silently.
 public sealed class StructEventProbeTests
@@ -15,7 +15,7 @@ public sealed class StructEventProbeTests
         using System.Threading;
         using System.Threading.Tasks;
 
-        public readonly record struct StockAdjusted(int Delta) : IDomainEvent;
+        public readonly record struct StockAdjusted(int Delta) : IEvent;
 
         public sealed class StockAdjustedHandler : IDomainEventSubscriber<StockAdjusted>
         {

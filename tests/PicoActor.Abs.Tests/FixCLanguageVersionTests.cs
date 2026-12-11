@@ -14,7 +14,7 @@ public sealed class FixCLanguageVersionTests
         using System.Threading;
         using System.Threading.Tasks;
 
-        public record Paid(int Id) : IDomainEvent;
+        public record Paid(int Id) : IEvent;
 
         public sealed class PaidHandler : IDomainEventSubscriber<Paid>
         {

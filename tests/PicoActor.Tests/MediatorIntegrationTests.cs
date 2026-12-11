@@ -119,11 +119,11 @@ internal sealed class TriggerSagaHandler : IDomainEventSubscriber<MedIntegration
 
 internal sealed record MedIntegrationCmd(string Name) : ICommand;
 
-internal sealed record MedIntegrationStarted(string Name) : IDomainEvent;
+internal sealed record MedIntegrationStarted(string Name) : IEvent;
 
-internal sealed record MedIntegrationTrigger(Guid Id) : IDomainEvent;
+internal sealed record MedIntegrationTrigger(Guid Id) : IEvent;
 
-internal sealed record MedIntegrationUnobserved(string Name) : IDomainEvent;
+internal sealed record MedIntegrationUnobserved(string Name) : IEvent;
 
 internal sealed record TriggerCmd : ICommand;
 
@@ -146,7 +146,7 @@ internal sealed class MedIntegrationTriggerActor : EventSourcedActor
         return default;
     }
 
-    protected override void Mutate(IDomainEvent @event) { }
+    protected override void Mutate(IEvent @event) { }
 }
 
 /// <summary>Target actor for the event→command Send translation.</summary>
@@ -188,7 +188,7 @@ internal sealed class MedIntegrationUnobservedActor : EventSourcedActor
         return default;
     }
 
-    protected override void Mutate(IDomainEvent @event) { }
+    protected override void Mutate(IEvent @event) { }
 }
 
 internal sealed class MedIntegrationSaga : SagaActor
@@ -220,7 +220,7 @@ internal sealed class MedIntegrationSaga : SagaActor
         await OnMessageAsync(new MedIntegrationCmd(_name));
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         if (@event is MedIntegrationStarted e)
         {

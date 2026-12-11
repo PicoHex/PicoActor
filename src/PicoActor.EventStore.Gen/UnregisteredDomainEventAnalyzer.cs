@@ -23,8 +23,8 @@ public sealed class UnregisteredDomainEventAnalyzer : DiagnosticAnalyzer
     public const string DiagnosticId = "PICOSTORE001";
 
     /// <summary>The event contract, matched by metadata name — see <see cref="IsContract"/>.</summary>
-    private const string DomainEventNamespace = "PicoActor.Abs";
-    private const string DomainEventMetadataName = "IDomainEvent";
+    private const string DomainEventNamespace = "PicoMediator.Abs";
+    private const string DomainEventMetadataName = "IEvent";
 
     /// <summary>The registration attribute, matched by metadata name (it lives in PicoSerDe.Core).</summary>
     private const string DerivedTypeAttributeNamespace = "PicoSerDe.Core";

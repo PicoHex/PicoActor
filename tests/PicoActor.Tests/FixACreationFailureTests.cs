@@ -17,7 +17,7 @@ internal sealed record FixACreateCompletesLater : ICommand;
 
 internal sealed record FixACreateOk : ICommand;
 
-internal sealed record FixASeed(int Value) : IDomainEvent;
+internal sealed record FixASeed(int Value) : IEvent;
 
 internal sealed class FixAAsyncCreationActor : EventSourcedActor
 {
@@ -70,7 +70,7 @@ internal sealed class FixAAsyncCreationActor : EventSourcedActor
 
     private static ValueTask<object?> CompletesLaterAsync() => new(NeverCompletingGate.Task);
 
-    protected override void Mutate(IDomainEvent @event) { }
+    protected override void Mutate(IEvent @event) { }
 }
 
 /// <summary>The pre-existing synchronous `=> throw` shape — behavior must not change.</summary>

@@ -20,7 +20,7 @@ internal sealed class DiscardProbeActor : EventSourcedActor
         await base.OnReadyAsync();
     }
 
-    protected override void Mutate(IDomainEvent @event) { }
+    protected override void Mutate(IEvent @event) { }
 }
 
 public sealed class ActorSystemDiscardTests

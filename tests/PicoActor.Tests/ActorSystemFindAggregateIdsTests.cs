@@ -83,14 +83,13 @@ public sealed class ActorSystemFindAggregateIdsTests
         public ValueTask<ulong> AppendAsync(
             Guid actorId,
             ulong expectedVersion,
-            IReadOnlyList<IDomainEvent> events
+            IReadOnlyList<IEvent> events
         ) => _inner.AppendAsync(actorId, expectedVersion, events);
 
-        public ValueTask<IReadOnlyList<IDomainEvent>> LoadAsync(Guid actorId) =>
+        public ValueTask<IReadOnlyList<IEvent>> LoadAsync(Guid actorId) =>
             throw new InvalidOperationException("FindAggregateIds must not full-load a stream");
 
-        public ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId) =>
-            _inner.PeekFirstAsync(actorId);
+        public ValueTask<IEvent?> PeekFirstAsync(Guid actorId) => _inner.PeekFirstAsync(actorId);
 
         public ValueTask<IReadOnlyList<Guid>> ListAggregateIdsAsync(string firstEventType) =>
             _inner.ListAggregateIdsAsync(firstEventType);
@@ -104,13 +103,12 @@ public sealed class ActorSystemFindAggregateIdsTests
         public ValueTask<ulong> AppendAsync(
             Guid actorId,
             ulong expectedVersion,
-            IReadOnlyList<IDomainEvent> events
+            IReadOnlyList<IEvent> events
         ) => _inner.AppendAsync(actorId, expectedVersion, events);
 
-        public ValueTask<IReadOnlyList<IDomainEvent>> LoadAsync(Guid actorId) =>
+        public ValueTask<IReadOnlyList<IEvent>> LoadAsync(Guid actorId) =>
             _inner.LoadAsync(actorId);
 
-        public ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId) =>
-            _inner.PeekFirstAsync(actorId);
+        public ValueTask<IEvent?> PeekFirstAsync(Guid actorId) => _inner.PeekFirstAsync(actorId);
     }
 }

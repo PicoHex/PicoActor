@@ -92,7 +92,7 @@ public sealed class FixGGeneratorIdentityTests
         SharedUsings
         + """
 
-            public record Paid(int Id) : IDomainEvent;
+            public record Paid(int Id) : IEvent;
 
             public sealed partial class PaidHandler : IDomainEventSubscriber<Paid>
             {
@@ -139,7 +139,7 @@ public sealed class FixGGeneratorIdentityTests
         using System.Threading;
         using System.Threading.Tasks;
 
-        public record Paid(int Id) : IDomainEvent;
+        public record Paid(int Id) : IEvent;
 
         namespace Alpha
         {
@@ -205,7 +205,7 @@ public sealed class FixGGeneratorIdentityTests
         SharedUsings
         + """
 
-            public record Paid(int Id) : IDomainEvent;
+            public record Paid(int Id) : IEvent;
 
             file sealed class FileLocalHandler : IDomainEventSubscriber<Paid>
             {

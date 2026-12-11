@@ -19,9 +19,9 @@ internal sealed record FixAThrowOnly : ICommand;
 
 internal sealed record FixAReadValue : ICommand;
 
-internal sealed record FixAValueSet(int Value) : IDomainEvent;
+internal sealed record FixAValueSet(int Value) : IEvent;
 
-internal sealed record FixAValueAdded(int Delta) : IDomainEvent;
+internal sealed record FixAValueAdded(int Delta) : IEvent;
 
 internal sealed class FixACounter : EventSourcedActor
 {
@@ -58,7 +58,7 @@ internal sealed class FixACounter : EventSourcedActor
         }
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         switch (@event)
         {

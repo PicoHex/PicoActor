@@ -245,7 +245,7 @@ public sealed class JsonlSnapshotTests
         await store.AppendAsync(
             id,
             0,
-            Enumerable.Range(1, total).Select(i => (IDomainEvent)new SSnapshotAdded(i)).ToList()
+            Enumerable.Range(1, total).Select(i => (IEvent)new SSnapshotAdded(i)).ToList()
         );
 
         const ulong snapshotVersion = 4;

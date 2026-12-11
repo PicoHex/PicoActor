@@ -13,7 +13,7 @@ public sealed class FixCPartialSubscriberTests
         using PicoMediator.Abs;
         using System.Threading;
 
-        public record Paid(int Id) : IDomainEvent;
+        public record Paid(int Id) : IEvent;
 
         public sealed partial class PaidHandler : IDomainEventSubscriber<Paid>
         {

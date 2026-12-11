@@ -13,7 +13,7 @@ internal sealed class RecordingMediatorPublisher : IPublisher
     private int _callCount;
 
     public ValueTask Publish<TEvent>(TEvent @event, CancellationToken ct = default)
-        where TEvent : IEvent
+        where TEvent : INotification
     {
         if (Interlocked.Increment(ref _callCount) == FailOnCall)
             throw new AggregateException(new InvalidOperationException("subscriber boom"));
@@ -22,17 +22,17 @@ internal sealed class RecordingMediatorPublisher : IPublisher
     }
 
     public ValueTask PublishParallel<TEvent>(TEvent @event, CancellationToken ct = default)
-        where TEvent : IEvent => throw new NotImplementedException();
+        where TEvent : INotification => throw new NotImplementedException();
 }
 
 /// <summary>Publish throws ObjectDisposedException — the captive-dependency scenario (Mediator bound to a disposed scope).</summary>
 internal sealed class ThrowingDisposedPublisher : IPublisher
 {
     public ValueTask Publish<TEvent>(TEvent @event, CancellationToken ct = default)
-        where TEvent : IEvent => throw new ObjectDisposedException("SvcScope");
+        where TEvent : INotification => throw new ObjectDisposedException("SvcScope");
 
     public ValueTask PublishParallel<TEvent>(TEvent @event, CancellationToken ct = default)
-        where TEvent : IEvent => throw new NotImplementedException();
+        where TEvent : INotification => throw new NotImplementedException();
 }
 
 /// <summary>Fake ILogger that records log messages.</summary>
@@ -131,9 +131,9 @@ internal sealed class RecordingLogSink : ILogger
     }
 }
 
-internal sealed record PubEventA(int Value) : IDomainEvent;
+internal sealed record PubEventA(int Value) : IEvent;
 
-internal sealed record PubEventB(string Name) : IDomainEvent;
+internal sealed record PubEventB(string Name) : IEvent;
 
 [NotInParallel]
 public sealed class MediatorDomainEventPublisherTests
@@ -146,9 +146,7 @@ public sealed class MediatorDomainEventPublisherTests
         var publisher = new RecordingMediatorPublisher();
         var sut = new MediatorDomainEventPublisher(publisher);
 
-        var events =
-            (IReadOnlyList<IDomainEvent>)
-                new IDomainEvent[] { new PubEventA(1), new PubEventB("x") };
+        var events = (IReadOnlyList<IEvent>)new IEvent[] { new PubEventA(1), new PubEventB("x") };
         await sut.PublishAsync(ActorId, 7, events);
 
         await Assert.That(publisher.Published.Count).IsEqualTo(2);
@@ -168,8 +166,8 @@ public sealed class MediatorDomainEventPublisherTests
         var sut = new MediatorDomainEventPublisher(publisher);
 
         var events =
-            (IReadOnlyList<IDomainEvent>)
-                new IDomainEvent[] { new PubEventA(1), new PubEventB("x"), new PubEventA(2) };
+            (IReadOnlyList<IEvent>)
+                new IEvent[] { new PubEventA(1), new PubEventB("x"), new PubEventA(2) };
         await sut.PublishAsync(ActorId, 7, events); // does not throw — per-event isolation
 
         await Assert.That(publisher.Published.Count).IsEqualTo(2); // events 1 and 3 arrive
@@ -187,7 +185,7 @@ public sealed class MediatorDomainEventPublisherTests
         var publisher = new RecordingMediatorPublisher();
         var sut = new MediatorDomainEventPublisher(publisher);
 
-        await sut.PublishAsync(ActorId, 0, Array.Empty<IDomainEvent>());
+        await sut.PublishAsync(ActorId, 0, Array.Empty<IEvent>());
 
         await Assert.That(publisher.Published.Count).IsEqualTo(0);
     }
@@ -199,7 +197,7 @@ public sealed class MediatorDomainEventPublisherTests
         var log = new RecordingLogSink();
         var sut = new MediatorDomainEventPublisher(publisher, log);
 
-        await sut.PublishAsync(ActorId, 7, new IDomainEvent[] { new PubEventA(1) });
+        await sut.PublishAsync(ActorId, 7, new IEvent[] { new PubEventA(1) });
 
         // Dedicated diagnostic: hints at the captive dependency (Mediator bound to a disposed scope)
         await Assert.That(log.Messages.Count).IsEqualTo(1);
@@ -221,7 +219,7 @@ public sealed class MediatorDomainEventPublisherTests
             using var writer = new StringWriter();
             Console.SetError(writer);
 
-            await sut.PublishAsync(ActorId, 7, new IDomainEvent[] { new PubEventA(1) });
+            await sut.PublishAsync(ActorId, 7, new IEvent[] { new PubEventA(1) });
 
             var output = writer.ToString();
             await Assert.That(output).Contains("[PicoActor]");
@@ -245,7 +243,7 @@ public sealed class MediatorDomainEventPublisherTests
             using var writer = new StringWriter();
             Console.SetError(writer);
 
-            await sut.PublishAsync(ActorId, 7, new IDomainEvent[] { new PubEventA(1) });
+            await sut.PublishAsync(ActorId, 7, new IEvent[] { new PubEventA(1) });
 
             var output = writer.ToString();
             await Assert.That(output).Contains("[PicoActor]");

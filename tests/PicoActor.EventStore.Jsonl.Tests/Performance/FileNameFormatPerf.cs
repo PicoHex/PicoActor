@@ -140,9 +140,9 @@ public sealed class FileNameFormatPerf
             await store.AppendAsync(DeterministicId(idBase + i), 0, EventsFor(i));
     }
 
-    private static IReadOnlyList<IDomainEvent> EventsFor(int seed)
+    private static IReadOnlyList<IEvent> EventsFor(int seed)
     {
-        var events = new IDomainEvent[EventsPerStream];
+        var events = new IEvent[EventsPerStream];
         for (var i = 0; i < EventsPerStream; i++)
             events[i] = new SSnapshotAdded(seed + i);
 

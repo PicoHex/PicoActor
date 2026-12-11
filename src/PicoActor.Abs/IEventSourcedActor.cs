@@ -29,5 +29,5 @@ public interface IEventSourcedActor : IActor
     /// append its seeds on top of the replayed history. Version is set from the replayed
     /// event count.
     /// </summary>
-    void ReplayEvents(IReadOnlyList<IDomainEvent> events);
+    void ReplayEvents(IReadOnlyList<IEvent> events);
 }

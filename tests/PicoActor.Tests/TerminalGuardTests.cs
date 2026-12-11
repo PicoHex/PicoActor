@@ -24,7 +24,7 @@ internal sealed class GuardProbeSaga : SagaActor
         await Task.CompletedTask;
     }
 
-    protected override void Mutate(IDomainEvent @event) { }
+    protected override void Mutate(IEvent @event) { }
 }
 
 public sealed class TerminalGuardTests

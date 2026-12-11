@@ -16,7 +16,7 @@ namespace PicoActor.Tests;
 /// </summary>
 public sealed class ActorSystemGetAsyncRaceTests
 {
-    internal sealed record RaceCreated : IDomainEvent;
+    internal sealed record RaceCreated : IEvent;
 
     /// <summary>Counts OnReadyAsync executions — single-flight verification: only the winning copy runs the recovery path.</summary>
     internal sealed class CountingReadyActor : EventSourcedActor
@@ -33,7 +33,7 @@ public sealed class ActorSystemGetAsyncRaceTests
             await base.OnReadyAsync();
         }
 
-        protected override void Mutate(IDomainEvent @event) { }
+        protected override void Mutate(IEvent @event) { }
     }
 
     /// <summary>
@@ -49,13 +49,13 @@ public sealed class ActorSystemGetAsyncRaceTests
     /// </summary>
     private sealed class RaceEventStore : IEventStore
     {
-        private readonly IReadOnlyList<IDomainEvent> _events;
+        private readonly IReadOnlyList<IEvent> _events;
         private readonly TaskCompletionSource<bool> _loadEntered;
         private readonly TaskCompletionSource<bool> _releaseLoad;
         private int _enteredCount;
 
         public RaceEventStore(
-            IReadOnlyList<IDomainEvent> events,
+            IReadOnlyList<IEvent> events,
             TaskCompletionSource<bool> loadEntered,
             TaskCompletionSource<bool> releaseLoad
         )
@@ -68,7 +68,7 @@ public sealed class ActorSystemGetAsyncRaceTests
         /// <summary>Number of loads observed; a single-flight rebuild must show exactly 1.</summary>
         public int Loads => Volatile.Read(ref _enteredCount);
 
-        public async ValueTask<IReadOnlyList<IDomainEvent>> LoadAsync(Guid actorId)
+        public async ValueTask<IReadOnlyList<IEvent>> LoadAsync(Guid actorId)
         {
             // The FIRST load is the winner's single in-gate read. Park it so the test can
             // start the second caller against a still-empty registry: that caller then has to
@@ -84,10 +84,10 @@ public sealed class ActorSystemGetAsyncRaceTests
         public ValueTask<ulong> AppendAsync(
             Guid actorId,
             ulong expectedVersion,
-            IReadOnlyList<IDomainEvent> events
+            IReadOnlyList<IEvent> events
         ) => throw new NotImplementedException();
 
-        public ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId) =>
+        public ValueTask<IEvent?> PeekFirstAsync(Guid actorId) =>
             new(_events.Count > 0 ? _events[0] : null);
     }
 
@@ -98,7 +98,7 @@ public sealed class ActorSystemGetAsyncRaceTests
 
         protected override ValueTask<object?> OnMessageAsync(ICommand command) => default;
 
-        protected override void Mutate(IDomainEvent @event) { }
+        protected override void Mutate(IEvent @event) { }
     }
 
     internal sealed class CrossTypeActorTwo : EventSourcedActor
@@ -107,7 +107,7 @@ public sealed class ActorSystemGetAsyncRaceTests
 
         protected override ValueTask<object?> OnMessageAsync(ICommand command) => default;
 
-        protected override void Mutate(IDomainEvent @event) { }
+        protected override void Mutate(IEvent @event) { }
     }
 
     /// <summary>
@@ -123,7 +123,7 @@ public sealed class ActorSystemGetAsyncRaceTests
     {
         CountingReadyActor.ReadyCount = 0;
         var id = Guid.CreateVersion7();
-        var events = (IReadOnlyList<IDomainEvent>)new IDomainEvent[] { new RaceCreated() };
+        var events = (IReadOnlyList<IEvent>)new IEvent[] { new RaceCreated() };
         var bothEntered = new TaskCompletionSource<bool>();
         var releaseSecond = new TaskCompletionSource<bool>();
         var store = new RaceEventStore(events, bothEntered, releaseSecond);
@@ -168,7 +168,7 @@ public sealed class ActorSystemGetAsyncRaceTests
     )
     {
         var id = Guid.CreateVersion7();
-        var events = (IReadOnlyList<IDomainEvent>)new IDomainEvent[] { new RaceCreated() };
+        var events = (IReadOnlyList<IEvent>)new IEvent[] { new RaceCreated() };
         var bothEntered = new TaskCompletionSource<bool>();
         var releaseSecond = new TaskCompletionSource<bool>();
         var store = new RaceEventStore(events, bothEntered, releaseSecond);

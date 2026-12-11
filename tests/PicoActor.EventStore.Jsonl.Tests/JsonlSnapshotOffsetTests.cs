@@ -868,7 +868,7 @@ public sealed class JsonlSnapshotOffsetTests
         await store.AppendAsync(
             id,
             0,
-            Enumerable.Range(1, events).Select(i => (IDomainEvent)new SSnapshotAdded(i)).ToList()
+            Enumerable.Range(1, events).Select(i => (IEvent)new SSnapshotAdded(i)).ToList()
         );
 
         await WriteSnapshotAsync(

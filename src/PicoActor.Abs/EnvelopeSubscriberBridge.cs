@@ -50,7 +50,7 @@ public static class EnvelopeSubscriberBridges
     /// Public because the caller lives in the CONSUMER's assembly, which cannot see an
     /// <c>internal</c> member of this package. It takes the already-narrowed
     /// <paramref name="e"/> as well as the transport envelope, so no cast back to
-    /// <see cref="IDomainEvent"/> is needed to rebuild the typed envelope.
+    /// <see cref="IEvent"/> is needed to rebuild the typed envelope.
     /// </para>
     /// </summary>
     public static async ValueTask Deliver<TEvent>(
@@ -59,7 +59,7 @@ public static class EnvelopeSubscriberBridges
         TEvent e,
         CancellationToken ct
     )
-        where TEvent : IDomainEvent
+        where TEvent : IEvent
     {
         // TryGetServices, not GetServices + a cast: a type with no subscriber is a no-op, not
         // a PicoDiException. `typeof(TEvent)` on a closed generic is a token lookup, not
@@ -124,7 +124,7 @@ public static class EnvelopeSubscriberBridges
     /// </para>
     /// </summary>
     public static void RegisterSubscriberBridge<TEvent>(ISvcContainer container)
-        where TEvent : IDomainEvent
+        where TEvent : IEvent
     {
         ArgumentNullException.ThrowIfNull(container);
         container.Register(
@@ -156,7 +156,7 @@ public static class EnvelopeSubscriberBridges
 /// </summary>
 internal sealed class EnvelopeSubscriberBridge<TEvent>(ISvcScope scope)
     : ISubscriber<DomainEventEnvelope>
-    where TEvent : IDomainEvent
+    where TEvent : IEvent
 {
     private readonly ISvcScope _scope = scope;
 

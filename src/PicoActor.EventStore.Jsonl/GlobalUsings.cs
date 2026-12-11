@@ -15,3 +15,4 @@ global using Microsoft.Win32.SafeHandles;
 global using PicoActor.Abs;
 global using PicoJetson;
 global using PicoLog.Abs;
+global using PicoMediator.Abs;

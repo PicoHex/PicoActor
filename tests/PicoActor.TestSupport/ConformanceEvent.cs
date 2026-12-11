@@ -16,7 +16,7 @@ namespace PicoActor.TestSupport;
 /// </para>
 /// </summary>
 [PicoDerivedType(typeof(SSnapshotAdded), "ss-added")]
-public abstract record ConformanceEvent : IDomainEvent;
+public abstract record ConformanceEvent : IEvent;
 
 /// <summary>
 /// The one concrete conformance event: a delta, so value equality lets an assertion compare a

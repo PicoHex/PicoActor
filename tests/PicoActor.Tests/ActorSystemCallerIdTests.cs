@@ -84,7 +84,7 @@ public sealed class ActorSystemCallerIdTests
         // the TOCTOU race reproduces reliably on the unfixed store.
         var events = Enumerable
             .Range(0, 10_000)
-            .Select<int, IDomainEvent>(i => new CounterCreated(i))
+            .Select<int, IEvent>(i => new CounterCreated(i))
             .ToList();
 
         // 20 concurrent writers, all expecting version 0 — the check-then-act must
@@ -104,7 +104,7 @@ public sealed class ActorSystemCallerIdTests
     private static async Task<(bool Success, bool VersionConflict)> TryAppendAsync(
         InMemoryEventStore store,
         Guid id,
-        List<IDomainEvent> events
+        List<IEvent> events
     )
     {
         try

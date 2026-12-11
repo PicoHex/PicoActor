@@ -412,13 +412,13 @@ public sealed record Reset(int NewValue) : ICommand;
 public sealed record GetValue : ICommand;
 
 // ── Domain Events ──────────────────────────────────────────────
-public sealed record CounterCreated(int InitialValue) : IDomainEvent;
+public sealed record CounterCreated(int InitialValue) : IEvent;
 
-public sealed record CounterIncremented(int Delta) : IDomainEvent;
+public sealed record CounterIncremented(int Delta) : IEvent;
 
-public sealed record CounterDecremented(int Delta) : IDomainEvent;
+public sealed record CounterDecremented(int Delta) : IEvent;
 
-public sealed record CounterReset(int OldValue, int NewValue) : IDomainEvent;
+public sealed record CounterReset(int OldValue, int NewValue) : IEvent;
 
 // ── Event-Sourced Counter Actor ───────────────────────────────
 public sealed class Counter : EventSourcedActor
@@ -478,7 +478,7 @@ public sealed class Counter : EventSourcedActor
     /// (normal flow) and during ReplayEvents (recovery).
     /// No validation, no I/O, no side effects.
     /// </summary>
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         switch (@event)
         {
@@ -518,13 +518,13 @@ public sealed record RecordPayment(Guid OrderId) : ICommand;
 public sealed record GetLedgerCount : ICommand;
 
 // ── Domain Events ──────────────────────────────────────────────
-public sealed record OrderCreated(Guid OrderId) : IDomainEvent;
+public sealed record OrderCreated(Guid OrderId) : IEvent;
 
-public sealed record OrderPaid(Guid OrderId) : IDomainEvent;
+public sealed record OrderPaid(Guid OrderId) : IEvent;
 
-public sealed record PaymentStep1Started(Guid OrderId) : IDomainEvent;
+public sealed record PaymentStep1Started(Guid OrderId) : IEvent;
 
-public sealed record PaymentStep2Done : IDomainEvent;
+public sealed record PaymentStep2Done : IEvent;
 
 /// <summary>Shared context for the typed subscriber (demo-only wiring).</summary>
 public static class SampleContext
@@ -557,7 +557,7 @@ public sealed class OrderActor : EventSourcedActor
         return default;
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         switch (@event)
         {
@@ -618,7 +618,7 @@ public sealed class PaymentSaga : SagaActor
         }
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         switch (@event)
         {
@@ -726,12 +726,12 @@ public sealed class SagaCompletedSub : IDomainEventSubscriber<SagaCompleted>
 // A durable stream needs a registered event BASE: the JSONL store's serializer is
 // source-generated in THIS assembly over this type, and every concrete event it must
 // round-trip is listed by a [PicoDerivedType] on the base. The bare
-// `record X : IDomainEvent` types above are deliberately NOT durable — registering a
+// `record X : IEvent` types above are deliberately NOT durable — registering a
 // concrete type without the base registration is not enough, and the store says so on
 // the first write.
 [PicoDerivedType(typeof(CounterStartedAt), "sample-counter-started")]
 [PicoDerivedType(typeof(CounterDeltaAdded), "sample-counter-added")]
-public abstract record SampleStoreEvent : IDomainEvent;
+public abstract record SampleStoreEvent : IEvent;
 
 public sealed record CounterStartedAt(int Initial) : SampleStoreEvent;
 
@@ -772,7 +772,7 @@ public sealed class JsonlCounter : EventSourcedActor
         return default;
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         switch (@event)
         {

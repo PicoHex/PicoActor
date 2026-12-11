@@ -93,7 +93,7 @@ public abstract class SagaActor : EventSourcedActor
     /// </summary>
     protected abstract ValueTask ResumeAsync();
 
-    protected override bool TryHandleFrameworkEvent(IDomainEvent @event)
+    protected override bool TryHandleFrameworkEvent(IEvent @event)
     {
         switch (@event)
         {

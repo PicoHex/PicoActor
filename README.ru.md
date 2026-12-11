@@ -36,7 +36,7 @@ AOT-совместимый in-memory Actor-фреймворк с Event Sourcing 
 идентификатором **UUID v7** и однопоточным циклом обработки. Команды
 доставляются через `Send` (fire-and-forget) или `AskAsync` (запрос-ответ).
 
-PicoActor — **управляемый сообщениями**: каждое взаимодействие — это сообщение. Команды (`ICommand`) — адресные сообщения, доставляемые через почтовый ящик (1:1, ответ опционален); доменные события (`IDomainEvent`) — широковещательные сообщения, публикуемые через PicoMediator (1:N, без ответа). События — тоже сообщения: паттерн взаимодействия между агрегатами один — событие → подписчик → переведённая команда → почтовый ящик. Другого способа взаимодействовать с актором не существует.
+PicoActor — **управляемый сообщениями**: каждое взаимодействие — это сообщение. Команды (`ICommand`) — адресные сообщения, доставляемые через почтовый ящик (1:1, ответ опционален); доменные события (`IEvent`) — широковещательные сообщения, публикуемые через PicoMediator (1:N, без ответа). События — тоже сообщения: паттерн взаимодействия между агрегатами один — событие → подписчик → переведённая команда → почтовый ящик. Другого способа взаимодействовать с актором не существует.
 
 Event Sourcing Actors следуют **Persist-then-Mutate** (Сначала сохранить, потом изменить):
 `OnMessageAsync → RaiseEvent → Сохранить в IEventStore → Mutate состояние`.
@@ -105,7 +105,7 @@ var rebuilt = await system.GetAsync<Counter>(counter.Id);
 | `IActor` | Базовый интерфейс — предоставляет `Id` (UUID v7) |
 | `IActorSystem` | Контракт времени выполнения — Register, CreateAsync, FindAggregateIds, GetAsync, Send, AskAsync, StopAsync, RequestStop, StopAllAsync, ExecuteSaga, ResumeInterruptedSagasAsync |
 | `ICommand` | Маркерный интерфейс для команд |
-| `IDomainEvent` | Маркерный интерфейс для доменных событий |
+| `IEvent` | Маркерный интерфейс для доменных событий |
 | `IEventSourcedActor` | Опциональный — Version, ReplayEvents, CommitEvents |
 | `IEventStore` | Контракт хранения — AppendAsync (оптимистичная конкурентность), LoadAsync, PeekFirstAsync |
 | `Actor` | Абстрактный базовый класс — почтовый ящик, цикл обработки, SignalReady, StopAsync |
@@ -169,7 +169,7 @@ public sealed class Counter : EventSourcedActor
         return default;
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         switch (@event)
         {
@@ -310,7 +310,7 @@ using PicoActor.EventStore.Jsonl;
 // append throws.
 [PicoDerivedType(typeof(CounterCreated), "counter-created")]
 [PicoDerivedType(typeof(CounterIncremented), "counter-incremented")]
-public abstract record CounterEvent : IDomainEvent;
+public abstract record CounterEvent : IEvent;
 
 public sealed record CounterCreated(int Initial) : CounterEvent;
 
@@ -417,7 +417,7 @@ var system = new ActorSystem(new ActorSystemOptions { EventStore = store });
 
 #### Framework events (event type bindings) (события фреймворка: привязки типов)
 
-`SagaCompleted`/`SagaFailed` — `sealed`, наследуются от `IDomainEvent`, а не от вашего `TEventBase`, поэтому
+`SagaCompleted`/`SagaFailed` — `sealed`, наследуются от `IEvent`, а не от вашего `TEventBase`, поэтому
 в потоке saga лежит тип, которого ваш сериализатор никогда не видел.
 `JsonlEventStoreOptions.EventTypeBindings` направляет события фреймворка в тот же store — фреймворк заранее
 регистрирует `SagaCompleted → PicoActorSagaCompleted` и `SagaFailed → PicoActorSagaFailed` (`TryAdd`,
@@ -455,7 +455,7 @@ var system = new ActorSystem(new ActorSystemOptions { EventStore = store });
   копирует** таблицу, поэтому более поздний `Add` выбрасывает исключение, а не игнорируется молча. У типа
   ровно один tag, и tag называет ровно один тип (та же пара повторно — no-op **до заморозки**; tag не
   пустой и не содержит кавычки, обратной косой черты или управляющего символа). База, которая уже покрывает
-  события фреймворка (сам `IDomainEvent`), отклоняется при конструировании — иначе они были бы одновременно
+  события фреймворка (сам `IEvent`), отклоняется при конструировании — иначе они были бы одновременно
   обычными и привязанными событиями; то же относится к привязанному типу, приводимому к `TEventBase`.
   `with` копирует **ссылку**: клон и оригинал делят одну таблицу, включая состояние заморозки, поэтому `Add`
   у клона бросает исключение и называет *другой* store — для независимой таблицы создайте
@@ -527,7 +527,7 @@ public sealed class OrderSaga : SagaActor
         return null;
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         switch (@event)
         {
@@ -653,19 +653,19 @@ container.AddPicoActor(cfg);
 public sealed class PostgresEventStore : IEventStore
 {
     public ValueTask<ulong> AppendAsync(Guid actorId, ulong expectedVersion,
-        IReadOnlyList<IDomainEvent> events) { /* INSERT с проверкой конкурентности */ }
+        IReadOnlyList<IEvent> events) { /* INSERT с проверкой конкурентности */ }
 
-    public ValueTask<IReadOnlyList<IDomainEvent>> LoadAsync(Guid actorId)
+    public ValueTask<IReadOnlyList<IEvent>> LoadAsync(Guid actorId)
     { /* SELECT с сортировкой по версии */ }
 
-    public ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId)
+    public ValueTask<IEvent?> PeekFirstAsync(Guid actorId)
     { /* SELECT первого события (перечисление для восстановления) */ }
 }
 ```
 
 ### Вывод событий (PicoMediator)
 
-`IDomainEvent : IEvent` — доменные события являются уведомлениями первого класса для PicoMediator. После persist+mutate фреймворк публикует их как **конверты контекста** через хук `IDomainEventPublisher`; replay (восстановление) не публикует повторно.
+`IEvent : IEvent` — доменные события являются уведомлениями первого класса для PicoMediator. После persist+mutate фреймворк публикует их как **конверты контекста** через хук `IDomainEventPublisher`; replay (восстановление) не публикует повторно.
 
 `MediatorDomainEventPublisher` — готовый адаптер: оборачивает каждое событие в `DomainEventEnvelope(actorId, version, event)` и публикует через `Publish<DomainEventEnvelope>` (обобщение времени компиляции, безопасно для AOT) с изоляцией по событиям — сбой одного подписчика не блокирует последующие события.
 
@@ -759,7 +759,7 @@ var system = (IActorSystem)scope.GetService(typeof(IActorSystem));
 
 | Пакет | Цель | Описание |
 |---------|--------|-------------|
-| [PicoActor.Abs](https://www.nuget.org/packages/PicoActor.Abs) | `net11.0` | Основные абстракции: `IActor`, `IActorSystem`, `ICommand`, `IDomainEvent`, `IEventStore`, `Actor`, `EventSourcedActor`, `SagaActor` — плюс типы подписки (`IDomainEventSubscriber<TEvent>`, `DomainEventEnvelope`, `ICommandSender`) и встроенный анализатор `PicoActor.Gen` (declare-and-subscribe) |
+| [PicoActor.Abs](https://www.nuget.org/packages/PicoActor.Abs) | `net11.0` | Основные абстракции: `IActor`, `IActorSystem`, `ICommand`, `IEvent`, `IEventStore`, `Actor`, `EventSourcedActor`, `SagaActor` — плюс типы подписки (`IDomainEventSubscriber<TEvent>`, `DomainEventEnvelope`, `ICommandSender`) и встроенный анализатор `PicoActor.Gen` (declare-and-subscribe) |
 | [PicoActor](https://www.nuget.org/packages/PicoActor) | `net11.0` | Среда выполнения: `ActorSystem`, `MediatorDomainEventPublisher` (исходящие события-конверты), интеграция PicoDI (`AddPicoActor` автоматически подключает IMediator + ICommandSender) |
 | [PicoActor.EventStore.InMemory](https://www.nuget.org/packages/PicoActor.EventStore.InMemory) | `net11.0` | Хранилище в памяти (`InMemoryEventStore`, вынесено из `PicoActor` в v2026.9) + `AddPicoActorInMemoryStore()` |
 | [PicoActor.EventStore.Jsonl](https://www.nuget.org/packages/PicoActor.EventStore.Jsonl) | `net11.0` | Долговременное хранилище событий JSONL: только-дописывание, оптимистичная конкурентность, перестройка только хвоста через `IEventLogReader`, атомарные sidecar-снимки, безопасность для AOT (PicoJetson) — плюс встроенный анализатор регистрации `PICOSTORE001` |

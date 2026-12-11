@@ -17,12 +17,12 @@ internal sealed class JsonlCursor : IEventCursor
     private readonly JsonlLineScanner? _scanner;
     private readonly ulong _capacity;
     private readonly ulong _firstVersion;
-    private readonly Func<byte[], IDomainEvent>? _deserialize;
+    private readonly Func<byte[], IEvent>? _deserialize;
     private readonly Action? _reportTornTail;
 
     private ulong _yielded;
     private bool _exhausted;
-    private IDomainEvent? _current;
+    private IEvent? _current;
     private ulong _currentVersion;
 
     internal JsonlCursor(
@@ -30,7 +30,7 @@ internal sealed class JsonlCursor : IEventCursor
         ulong end,
         ulong capacity,
         ulong firstVersion,
-        Func<byte[], IDomainEvent>? deserialize,
+        Func<byte[], IEvent>? deserialize,
         Action? reportTornTail
     )
     {
@@ -52,7 +52,7 @@ internal sealed class JsonlCursor : IEventCursor
     public ulong End { get; }
 
     /// <inheritdoc/>
-    public IDomainEvent Current => _current ?? throw NoCurrent();
+    public IEvent Current => _current ?? throw NoCurrent();
 
     /// <inheritdoc/>
     public ulong CurrentVersion => _current is null ? throw NoCurrent() : _currentVersion;

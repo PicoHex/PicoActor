@@ -14,7 +14,7 @@ public sealed class InMemoryEventStore
         IEventStoreSnapshot,
         IEventLogReader
 {
-    private readonly ConcurrentDictionary<Guid, List<IDomainEvent>> _streams = new();
+    private readonly ConcurrentDictionary<Guid, List<IEvent>> _streams = new();
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _locks = new();
 
     /// <summary>
@@ -28,7 +28,7 @@ public sealed class InMemoryEventStore
     public async ValueTask<ulong> AppendAsync(
         Guid actorId,
         ulong expectedVersion,
-        IReadOnlyList<IDomainEvent> events
+        IReadOnlyList<IEvent> events
     )
     {
         var stream = _streams.GetOrAdd(actorId, _ => []);
@@ -50,10 +50,10 @@ public sealed class InMemoryEventStore
     }
 
     /// <inheritdoc/>
-    public async ValueTask<IReadOnlyList<IDomainEvent>> LoadAsync(Guid actorId)
+    public async ValueTask<IReadOnlyList<IEvent>> LoadAsync(Guid actorId)
     {
         if (!_streams.TryGetValue(actorId, out var stream))
-            return Array.Empty<IDomainEvent>();
+            return Array.Empty<IEvent>();
 
         // Snapshot under the gate so a concurrent AddRange cannot be observed
         // mid-write.
@@ -70,7 +70,7 @@ public sealed class InMemoryEventStore
     }
 
     /// <inheritdoc/>
-    public async ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId)
+    public async ValueTask<IEvent?> PeekFirstAsync(Guid actorId)
     {
         if (!_streams.TryGetValue(actorId, out var stream) || stream.Count == 0)
             return null;
@@ -154,7 +154,7 @@ public sealed class InMemoryEventStore
     }
 
     /// <inheritdoc/>
-    ValueTask<IDomainEvent?> IEventLogReader.PeekFirstAsync(Guid actorId, CancellationToken ct)
+    ValueTask<IEvent?> IEventLogReader.PeekFirstAsync(Guid actorId, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
 
@@ -224,7 +224,7 @@ public sealed class InMemoryEventStore
     /// </summary>
     private sealed class StreamCursor : IEventCursor
     {
-        private readonly IDomainEvent[] _events;
+        private readonly IEvent[] _events;
 
         /// <summary>Index of the next event to yield.</summary>
         private int _next;
@@ -232,7 +232,7 @@ public sealed class InMemoryEventStore
         /// <summary>Index of the event <see cref="Current"/> refers to; -1 = none.</summary>
         private int _current = -1;
 
-        internal StreamCursor(IDomainEvent[] events, ulong fromVersion)
+        internal StreamCursor(IEvent[] events, ulong fromVersion)
         {
             _events = events;
 
@@ -244,7 +244,7 @@ public sealed class InMemoryEventStore
 
         public ulong End => (ulong)_events.Length;
 
-        public IDomainEvent Current => _current >= 0 ? _events[_current] : throw NoCurrent();
+        public IEvent Current => _current >= 0 ? _events[_current] : throw NoCurrent();
 
         // version == position in the stream, so the index IS the version minus one.
         public ulong CurrentVersion => _current >= 0 ? (ulong)_current + 1 : throw NoCurrent();

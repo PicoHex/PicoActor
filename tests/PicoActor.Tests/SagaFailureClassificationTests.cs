@@ -12,9 +12,9 @@ internal sealed record InfraStart : ICommand;
 
 internal sealed record InfraFinish : ICommand;
 
-internal sealed record InfraStarted : IDomainEvent;
+internal sealed record InfraStarted : IEvent;
 
-internal sealed record InfraFinished : IDomainEvent;
+internal sealed record InfraFinished : IEvent;
 
 internal sealed class InfraProbeSaga : SagaActor
 {
@@ -42,7 +42,7 @@ internal sealed class InfraProbeSaga : SagaActor
 
     protected override ValueTask ResumeAsync() => default;
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         switch (@event)
         {
@@ -65,7 +65,7 @@ internal sealed class BusinessBoomSaga : SagaActor
 
     protected override ValueTask ResumeAsync() => default;
 
-    protected override void Mutate(IDomainEvent @event) { }
+    protected override void Mutate(IEvent @event) { }
 }
 
 /// <summary>Store that throws on the Nth append (transient infrastructure failure), then recovers.</summary>
@@ -79,7 +79,7 @@ internal sealed class TransientAppendFailureStore : IEventStore
     public ValueTask<ulong> AppendAsync(
         Guid actorId,
         ulong expectedVersion,
-        IReadOnlyList<IDomainEvent> events
+        IReadOnlyList<IEvent> events
     )
     {
         if (Interlocked.Increment(ref _callCount) == FailOnCall)
@@ -87,10 +87,9 @@ internal sealed class TransientAppendFailureStore : IEventStore
         return _inner.AppendAsync(actorId, expectedVersion, events);
     }
 
-    public ValueTask<IReadOnlyList<IDomainEvent>> LoadAsync(Guid actorId) =>
-        _inner.LoadAsync(actorId);
+    public ValueTask<IReadOnlyList<IEvent>> LoadAsync(Guid actorId) => _inner.LoadAsync(actorId);
 
-    public ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId) => _inner.PeekFirstAsync(actorId);
+    public ValueTask<IEvent?> PeekFirstAsync(Guid actorId) => _inner.PeekFirstAsync(actorId);
 }
 
 /// <summary>Store whose every append fails (persistently down).</summary>
@@ -99,14 +98,12 @@ internal sealed class AlwaysFailAppendStore : IEventStore
     public ValueTask<ulong> AppendAsync(
         Guid actorId,
         ulong expectedVersion,
-        IReadOnlyList<IDomainEvent> events
+        IReadOnlyList<IEvent> events
     ) => throw new IOException("store down");
 
-    public ValueTask<IReadOnlyList<IDomainEvent>> LoadAsync(Guid actorId) =>
-        new(Array.Empty<IDomainEvent>());
+    public ValueTask<IReadOnlyList<IEvent>> LoadAsync(Guid actorId) => new(Array.Empty<IEvent>());
 
-    public ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId) =>
-        ValueTask.FromResult<IDomainEvent?>(null);
+    public ValueTask<IEvent?> PeekFirstAsync(Guid actorId) => ValueTask.FromResult<IEvent?>(null);
 }
 
 public sealed class SagaFailureClassificationTests
@@ -170,7 +167,7 @@ public sealed class SagaFailureClassificationTests
         var sagaId = Guid.CreateVersion7();
         // Seeded stream → Version > 0 → the recovery path runs ResumeAsync on GetAsync;
         // every append fails (store down) — spec §5.2 covers BOTH entry paths.
-        var store = new FailAppendStore(new IDomainEvent[] { new ResumeBoomStep1() });
+        var store = new FailAppendStore(new IEvent[] { new ResumeBoomStep1() });
         var system = new ActorSystem(new ActorSystemOptions { EventStore = store });
         system.Register<ResumeBoomSaga>(_ => new ResumeBoomSaga(), () => new ResumeBoomSaga());
 

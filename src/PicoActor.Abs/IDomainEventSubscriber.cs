@@ -6,7 +6,7 @@ namespace PicoActor.Abs;
 /// Registered automatically by PicoActor.Gen (declare-and-subscribe) — no manual wiring.
 /// </summary>
 public interface IDomainEventSubscriber<TEvent>
-    where TEvent : IDomainEvent
+    where TEvent : IEvent
 {
     ValueTask Handle(
         DomainEventEnvelope<TEvent> envelope,
@@ -21,11 +21,11 @@ public interface IDomainEventSubscriber<TEvent>
 /// every envelope produced by one flush shares it, so it is NOT the individual event's
 /// version (a 3-event batch reports the same batch-end version on all three envelopes).</summary>
 public sealed record DomainEventEnvelope<TEvent>(Guid ActorId, ulong Version, TEvent Event)
-    where TEvent : IDomainEvent;
+    where TEvent : IEvent;
 
-/// <summary>Transport envelope. Implements IEvent but NOT IDomainEvent — it never
+/// <summary>Transport envelope. Implements IEvent but NOT IEvent — it never
 /// enters the event store. Published per event by MediatorDomainEventPublisher;
 /// the generated bridge narrows <see cref="Event"/> to its concrete type.
 /// <see cref="Version"/> is the batch-end version shared by all events of one flush
 /// (see <see cref="DomainEventEnvelope{TEvent}"/>).</summary>
-public sealed record DomainEventEnvelope(Guid ActorId, ulong Version, IDomainEvent Event) : IEvent;
+public sealed record DomainEventEnvelope(Guid ActorId, ulong Version, IEvent Event) : INotification;

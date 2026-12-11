@@ -57,12 +57,12 @@ internal class RecordingStopSystem : IActorSystem
 
     public ValueTask<IReadOnlyList<Guid>> FindAggregateIds(
         string firstEventType,
-        Func<IDomainEvent, bool> firstEventMatch
+        Func<IEvent, bool> firstEventMatch
     ) => throw new NotSupportedException();
 
     public ValueTask<IReadOnlyList<SagaResumeResult>> ResumeInterruptedSagasAsync<TSaga>(
         string firstEventType,
-        Func<IDomainEvent, bool>? firstEventMatch = null,
+        Func<IEvent, bool>? firstEventMatch = null,
         Action<Exception, Guid>? onItemError = null
     )
         where TSaga : SagaActor => throw new NotSupportedException();

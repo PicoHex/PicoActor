@@ -29,11 +29,11 @@
 - Test: `tests/PicoActor.Abs.Tests/EventSubscriptionAbstractionTests.cs`
 
 **Interfaces:**
-- Consumes: `PicoActor.Abs.IDomainEvent`(既有)、`PicoMediator.Abs.IEvent`(既有)、`PicoActor.Abs.ICommand`(既有)、`PicoActor.Abs.SagaExecution<TResult>`(既有,SagaContracts.cs)
+- Consumes: `PicoActor.Abs.IEvent`(既有)、`PicoMediator.Abs.IEvent`(既有)、`PicoActor.Abs.ICommand`(既有)、`PicoActor.Abs.SagaExecution<TResult>`(既有,SagaContracts.cs)
 - Produces:
-  - `public interface IDomainEventSubscriber<in TEvent> where TEvent : IDomainEvent { ValueTask Handle(DomainEventEnvelope<TEvent> envelope, ICommandSender sender, CancellationToken ct = default); }`
-  - `public sealed record DomainEventEnvelope<TEvent>(Guid ActorId, ulong Version, TEvent Event) where TEvent : IDomainEvent;`
-  - `public sealed record DomainEventEnvelope(Guid ActorId, ulong Version, IDomainEvent Event) : IEvent;`
+  - `public interface IDomainEventSubscriber<in TEvent> where TEvent : IEvent { ValueTask Handle(DomainEventEnvelope<TEvent> envelope, ICommandSender sender, CancellationToken ct = default); }`
+  - `public sealed record DomainEventEnvelope<TEvent>(Guid ActorId, ulong Version, TEvent Event) where TEvent : IEvent;`
+  - `public sealed record DomainEventEnvelope(Guid ActorId, ulong Version, IEvent Event) : IEvent;`
   - `public interface ICommandSender { void Send(Guid actorId, ICommand command); ValueTask<TResult> AskAsync<TResult>(Guid actorId, ICommand command); ValueTask<SagaExecution<TResult>> ExecuteSaga<TSaga, TResult>(ICommand command); }`
 
 - [ ] **Step 1: 写失败测试**
@@ -46,7 +46,7 @@ using PicoMediator.Abs;
 
 namespace PicoActor.Abs.Tests;
 
-internal sealed record SampleEvent(int Value) : IDomainEvent;
+internal sealed record SampleEvent(int Value) : IEvent;
 
 public sealed class EventSubscriptionAbstractionTests
 {
@@ -69,7 +69,7 @@ public sealed class EventSubscriptionAbstractionTests
         var envelope = new DomainEventEnvelope(Guid.CreateVersion7(), 1, e);
 
         await Assert.That(envelope).IsAssignableTo<IEvent>();
-        await Assert.That(envelope is IDomainEvent).IsFalse();
+        await Assert.That(envelope is IEvent).IsFalse();
         await Assert.That(ReferenceEquals(envelope.Event, e)).IsTrue();
     }
 
@@ -127,7 +127,7 @@ namespace PicoActor.Abs;
 /// Registered automatically by PicoActor.Gen (declare-and-subscribe) — no manual wiring.
 /// </summary>
 public interface IDomainEventSubscriber<in TEvent>
-    where TEvent : IDomainEvent
+    where TEvent : IEvent
 {
     ValueTask Handle(
         DomainEventEnvelope<TEvent> envelope,
@@ -139,12 +139,12 @@ public interface IDomainEventSubscriber<in TEvent>
 /// <summary>Typed delivery envelope. <see cref="Event"/> is guaranteed to be <typeparamref name="TEvent"/>
 /// (narrowed by the generated envelope bridge).</summary>
 public sealed record DomainEventEnvelope<TEvent>(Guid ActorId, ulong Version, TEvent Event)
-    where TEvent : IDomainEvent;
+    where TEvent : IEvent;
 
-/// <summary>Transport envelope. Implements IEvent but NOT IDomainEvent — it never
+/// <summary>Transport envelope. Implements IEvent but NOT IEvent — it never
 /// enters the event store. Published per event by MediatorDomainEventPublisher;
 /// the generated bridge narrows <see cref="Event"/> to its concrete type.</summary>
-public sealed record DomainEventEnvelope(Guid ActorId, ulong Version, IDomainEvent Event)
+public sealed record DomainEventEnvelope(Guid ActorId, ulong Version, IEvent Event)
     : IEvent;
 ```
 
@@ -208,8 +208,8 @@ git commit -m "feat(abs): domain event subscriber abstraction with context envel
         var sut = new MediatorDomainEventPublisher(publisher);
 
         var events =
-            (IReadOnlyList<IDomainEvent>)
-                new IDomainEvent[] { new PubEventA(1), new PubEventB("x") };
+            (IReadOnlyList<IEvent>)
+                new IEvent[] { new PubEventA(1), new PubEventB("x") };
         await sut.PublishAsync(ActorId, 7, events);
 
         await Assert.That(publisher.Published.Count).IsEqualTo(2);
@@ -229,8 +229,8 @@ git commit -m "feat(abs): domain event subscriber abstraction with context envel
         var sut = new MediatorDomainEventPublisher(publisher);
 
         var events =
-            (IReadOnlyList<IDomainEvent>)
-                new IDomainEvent[] { new PubEventA(1), new PubEventB("x"), new PubEventA(2) };
+            (IReadOnlyList<IEvent>)
+                new IEvent[] { new PubEventA(1), new PubEventB("x"), new PubEventA(2) };
         await sut.PublishAsync(ActorId, 7, events); // does not throw — per-event isolation
 
         await Assert.That(publisher.Published.Count).IsEqualTo(2); // events 1 and 3 arrive
@@ -250,7 +250,7 @@ Expected: 2 个改动的测试 FAIL —— 发布的是裸事件,`IsTypeOf<Domai
     public async ValueTask PublishAsync(
         Guid actorId,
         ulong version,
-        IReadOnlyList<IDomainEvent> events
+        IReadOnlyList<IEvent> events
     )
     {
         foreach (var e in events)
@@ -351,7 +351,7 @@ internal sealed class EchoActor : Actor
 
 internal sealed record MiniSagaCmd : ICommand;
 
-internal sealed record MiniSagaDone(string Name) : IDomainEvent;
+internal sealed record MiniSagaDone(string Name) : IEvent;
 
 internal sealed class MiniSaga : SagaActor
 {
@@ -368,7 +368,7 @@ internal sealed class MiniSaga : SagaActor
         return default;
     }
 
-    protected override void Mutate(IDomainEvent @event) { }
+    protected override void Mutate(IEvent @event) { }
 }
 
 public sealed class CommandSenderTests
@@ -714,7 +714,7 @@ public sealed class ActorSubscriberGeneratorOutputTests
         using PicoActor.Abs;
         using PicoMediator.Abs;
 
-        public record Paid(int Id) : IDomainEvent;
+        public record Paid(int Id) : IEvent;
 
         public sealed class PaidHandler : IDomainEventSubscriber<Paid>
         {
@@ -728,7 +728,7 @@ public sealed class ActorSubscriberGeneratorOutputTests
                 => ValueTask.CompletedTask;
         }
 
-        public record Shipped(Guid Id) : IDomainEvent;
+        public record Shipped(Guid Id) : IEvent;
 
         public sealed class ShippedHandler : IDomainEventSubscriber<Shipped>
         {
@@ -771,7 +771,7 @@ public sealed class ActorSubscriberGeneratorOutputTests
         var refs = trustedPlatformAssemblies
             .Select(static p => MetadataReference.CreateFromFile(p))
             .ToList();
-        refs.Add(MetadataReference.CreateFromFile(typeof(IDomainEvent).Assembly.Location));
+        refs.Add(MetadataReference.CreateFromFile(typeof(IEvent).Assembly.Location));
         refs.Add(MetadataReference.CreateFromFile(typeof(IEvent).Assembly.Location));
         refs.Add(MetadataReference.CreateFromFile(typeof(ISvcScope).Assembly.Location));
         return [.. refs];
@@ -1232,11 +1232,11 @@ internal sealed class TriggerSagaHandler : IDomainEventSubscriber<MedIntegration
 
 internal sealed record MedIntegrationCmd(string Name) : ICommand;
 
-internal sealed record MedIntegrationStarted(string Name) : IDomainEvent;
+internal sealed record MedIntegrationStarted(string Name) : IEvent;
 
-internal sealed record MedIntegrationTrigger(Guid Id) : IDomainEvent;
+internal sealed record MedIntegrationTrigger(Guid Id) : IEvent;
 
-internal sealed record MedIntegrationUnobserved(string Name) : IDomainEvent;
+internal sealed record MedIntegrationUnobserved(string Name) : IEvent;
 
 internal sealed record TriggerCmd : ICommand;
 
@@ -1257,7 +1257,7 @@ internal sealed class MedIntegrationTriggerActor : EventSourcedActor
         return default;
     }
 
-    protected override void Mutate(IDomainEvent @event) { }
+    protected override void Mutate(IEvent @event) { }
 }
 
 /// <summary>Target actor for the event→command Send translation.</summary>
@@ -1296,7 +1296,7 @@ internal sealed class MedIntegrationUnobservedActor : EventSourcedActor
         return default;
     }
 
-    protected override void Mutate(IDomainEvent @event) { }
+    protected override void Mutate(IEvent @event) { }
 }
 
 internal sealed class MedIntegrationSaga : SagaActor
@@ -1328,7 +1328,7 @@ internal sealed class MedIntegrationSaga : SagaActor
         await OnMessageAsync(new MedIntegrationCmd(_name));
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         if (@event is MedIntegrationStarted e)
         {

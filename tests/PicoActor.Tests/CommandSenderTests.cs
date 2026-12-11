@@ -35,7 +35,7 @@ internal sealed class EchoActor : Actor
 
 internal sealed record MiniSagaCmd : ICommand;
 
-internal sealed record MiniSagaDone(string Name) : IDomainEvent;
+internal sealed record MiniSagaDone(string Name) : IEvent;
 
 internal sealed class MiniSaga : SagaActor
 {
@@ -57,7 +57,7 @@ internal sealed class MiniSaga : SagaActor
         await Task.CompletedTask;
     }
 
-    protected override void Mutate(IDomainEvent @event) { }
+    protected override void Mutate(IEvent @event) { }
 }
 
 public sealed class CommandSenderTests

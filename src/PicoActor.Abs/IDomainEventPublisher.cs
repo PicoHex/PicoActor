@@ -15,5 +15,5 @@ public interface IDomainEventPublisher
     /// <paramref name="version"/> is the actor version AFTER this batch was applied.
     /// Replay (recovery) never reaches this hook.
     /// </summary>
-    ValueTask PublishAsync(Guid actorId, ulong version, IReadOnlyList<IDomainEvent> events);
+    ValueTask PublishAsync(Guid actorId, ulong version, IReadOnlyList<IEvent> events);
 }

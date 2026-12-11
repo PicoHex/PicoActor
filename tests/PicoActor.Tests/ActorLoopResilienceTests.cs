@@ -35,7 +35,7 @@ internal sealed class ResilientActor : Actor
     }
 }
 
-internal sealed record InitProbeEvent : IDomainEvent;
+internal sealed record InitProbeEvent : IEvent;
 
 internal sealed record InitProbe : ICommand;
 
@@ -62,25 +62,25 @@ internal sealed class SlowInitActor : EventSourcedActor
 
     protected override ValueTask<object?> OnMessageAsync(ICommand command) => new((object?)1);
 
-    protected override void Mutate(IDomainEvent @event) { }
+    protected override void Mutate(IEvent @event) { }
 }
 
 /// <summary>Store that serves a seeded stream (so GetAsync rebuilds) and never appends.</summary>
 internal sealed class SeededReadOnlyStore : IEventStore
 {
-    private readonly IReadOnlyList<IDomainEvent> _events;
+    private readonly IReadOnlyList<IEvent> _events;
 
-    public SeededReadOnlyStore(IReadOnlyList<IDomainEvent> events) => _events = events;
+    public SeededReadOnlyStore(IReadOnlyList<IEvent> events) => _events = events;
 
     public ValueTask<ulong> AppendAsync(
         Guid actorId,
         ulong expectedVersion,
-        IReadOnlyList<IDomainEvent> events
+        IReadOnlyList<IEvent> events
     ) => throw new NotImplementedException();
 
-    public ValueTask<IReadOnlyList<IDomainEvent>> LoadAsync(Guid actorId) => new(_events);
+    public ValueTask<IReadOnlyList<IEvent>> LoadAsync(Guid actorId) => new(_events);
 
-    public ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId) => new(_events[0]);
+    public ValueTask<IEvent?> PeekFirstAsync(Guid actorId) => new(_events[0]);
 }
 
 public class ActorLoopResilienceTests
@@ -130,7 +130,7 @@ public class ActorLoopResilienceTests
     )
     {
         var id = Guid.CreateVersion7();
-        var store = new SeededReadOnlyStore(new IDomainEvent[] { new InitProbeEvent() });
+        var store = new SeededReadOnlyStore(new IEvent[] { new InitProbeEvent() });
         var system = new ActorSystem(new ActorSystemOptions { EventStore = store });
 
         SlowInitActor? created = null;

@@ -9,7 +9,7 @@ internal sealed record FixBCreate(int Value) : ICommand;
 
 internal sealed record FixBGetValue : ICommand;
 
-internal sealed record FixBCreated(int Value) : IDomainEvent;
+internal sealed record FixBCreated(int Value) : IEvent;
 
 /// <summary>
 /// Event-sourced actor used by the B1 scenario. The creation path stages FixBCreated in
@@ -39,7 +39,7 @@ internal sealed class FixBOwnershipActor : EventSourcedActor
         return default;
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         if (@event is FixBCreated e)
             _value = e.Value;
@@ -53,7 +53,7 @@ internal sealed class FixBOwnershipActor : EventSourcedActor
 /// </summary>
 internal sealed class FixBBlockingAppendStore : IEventStore
 {
-    private readonly IReadOnlyList<IDomainEvent> _stream;
+    private readonly IReadOnlyList<IEvent> _stream;
     private readonly TaskCompletionSource<bool> _appendEntered = new(
         TaskCreationOptions.RunContinuationsAsynchronously
     );
@@ -63,7 +63,7 @@ internal sealed class FixBBlockingAppendStore : IEventStore
 
     private int _appendCount;
 
-    public FixBBlockingAppendStore(IReadOnlyList<IDomainEvent> stream) => _stream = stream;
+    public FixBBlockingAppendStore(IReadOnlyList<IEvent> stream) => _stream = stream;
 
     /// <summary>Completes when the blocked append is entered (so the actor id is known).</summary>
     public Task AppendEntered => _appendEntered.Task;
@@ -76,7 +76,7 @@ internal sealed class FixBBlockingAppendStore : IEventStore
     public ValueTask<ulong> AppendAsync(
         Guid actorId,
         ulong expectedVersion,
-        IReadOnlyList<IDomainEvent> events
+        IReadOnlyList<IEvent> events
     )
     {
         if (Interlocked.Increment(ref _appendCount) > 1)
@@ -93,9 +93,9 @@ internal sealed class FixBBlockingAppendStore : IEventStore
         throw new IOException("append failed after release");
     }
 
-    public ValueTask<IReadOnlyList<IDomainEvent>> LoadAsync(Guid actorId) => new(_stream);
+    public ValueTask<IReadOnlyList<IEvent>> LoadAsync(Guid actorId) => new(_stream);
 
-    public ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId) =>
+    public ValueTask<IEvent?> PeekFirstAsync(Guid actorId) =>
         new(_stream.Count > 0 ? _stream[0] : null);
 }
 
@@ -114,7 +114,7 @@ public sealed class FixBRegistryOwnershipTests
     )
     {
         var log = new FixBLogSink();
-        var store = new FixBBlockingAppendStore(new IDomainEvent[] { new FixBCreated(7) });
+        var store = new FixBBlockingAppendStore(new IEvent[] { new FixBCreated(7) });
         var system = new ActorSystem(new ActorSystemOptions { EventStore = store, Logger = log });
 
         system.Register<FixBOwnershipActor>(

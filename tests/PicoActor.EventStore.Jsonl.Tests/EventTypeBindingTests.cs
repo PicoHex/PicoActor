@@ -623,7 +623,7 @@ public class FrameworkSerializerTripswireTests
 /// unknown" from "this tag is declared and undecodable", which is the residual hole Bnd19b documents.
 /// </summary>
 [PicoDerivedType(typeof(GuardedDeltaEvent), "hole-tag")]
-public abstract record GuardedEventBase : IDomainEvent;
+public abstract record GuardedEventBase : IEvent;
 
 /// <summary>
 /// An ordinary domain event with an invariant — a delta is positive. Nothing exotic: a guard clause in a
@@ -638,8 +638,8 @@ public sealed record GuardedDeltaEvent(int Delta) : GuardedEventBase
             : throw new ArgumentOutOfRangeException(nameof(Delta), "a delta must be positive");
 }
 
-/// <summary>The type Bnd19b binds to <c>hole-tag</c>: an <see cref="IDomainEvent"/> and nothing else.</summary>
-public sealed record HoleBoundEvent() : IDomainEvent;
+/// <summary>The type Bnd19b binds to <c>hole-tag</c>: an <see cref="IEvent"/> and nothing else.</summary>
+public sealed record HoleBoundEvent() : IEvent;
 
 /// <summary>Writes <c>{}</c> for every <see cref="HoleBoundEvent"/> — the write leg is not Bnd19b's subject.</summary>
 internal sealed class HoleBoundSerializer : ISerializer<HoleBoundEvent>

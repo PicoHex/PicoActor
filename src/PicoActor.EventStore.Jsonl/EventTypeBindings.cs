@@ -42,11 +42,11 @@ public sealed class EventTypeBindings
     // bound type (D9). Captured HERE because a generic method's type argument is the only moment this
     // package can name the type — the store serializes through a type PARAMETER, so it can never reach
     // a concrete event, and a runtime Type cannot be turned into a call site without reflection.
-    private readonly Dictionary<Type, Func<IDomainEvent, byte[]>> _writeByType = new();
+    private readonly Dictionary<Type, Func<IEvent, byte[]>> _writeByType = new();
 
     // The read path's half of the same registration (D4): the CLOSED generic that deserializes the
     // concrete bound type. Keyed by TAG, because a line names a tag and knows nothing else.
-    private readonly Dictionary<string, Func<byte[], IDomainEvent?>> _readByTag = new(
+    private readonly Dictionary<string, Func<byte[], IEvent?>> _readByTag = new(
         StringComparer.OrdinalIgnoreCase
     );
 
@@ -121,7 +121,7 @@ public sealed class EventTypeBindings
     /// frozen). The same type with the same tag is an idempotent no-op.
     /// </exception>
     public EventTypeBindings Add<T>(string tag)
-        where T : class, IDomainEvent
+        where T : class, IEvent
     {
         ArgumentNullException.ThrowIfNull(tag);
 
@@ -146,7 +146,7 @@ public sealed class EventTypeBindings
     /// depends on construction order.
     /// </summary>
     internal bool TryAddDefault<T>(string tag)
-        where T : class, IDomainEvent
+        where T : class, IEvent
     {
         ArgumentNullException.ThrowIfNull(tag);
 
@@ -215,8 +215,8 @@ public sealed class EventTypeBindings
                 _typeByTag,
                 StringComparer.OrdinalIgnoreCase
             );
-            var writersBefore = new Dictionary<Type, Func<IDomainEvent, byte[]>>(_writeByType);
-            var readersBefore = new Dictionary<string, Func<byte[], IDomainEvent?>>(
+            var writersBefore = new Dictionary<Type, Func<IEvent, byte[]>>(_writeByType);
+            var readersBefore = new Dictionary<string, Func<byte[], IEvent?>>(
                 _readByTag,
                 StringComparer.OrdinalIgnoreCase
             );
@@ -276,8 +276,8 @@ public sealed class EventTypeBindings
     private void AddCore(
         Type type,
         string tag,
-        Func<IDomainEvent, byte[]> write,
-        Func<byte[], IDomainEvent?> read
+        Func<IEvent, byte[]> write,
+        Func<byte[], IEvent?> read
     )
     {
         if (_tagByType.TryGetValue(type, out var existingTag))
@@ -324,8 +324,8 @@ public sealed class EventTypeBindings
     /// bound type must be generated in the consumer's assembly.
     /// </para>
     /// </summary>
-    private static Func<IDomainEvent, byte[]> WriterFor<T>()
-        where T : class, IDomainEvent =>
+    private static Func<IEvent, byte[]> WriterFor<T>()
+        where T : class, IEvent =>
         domainEvent => JsonSerializer.SerializeToUtf8Bytes((T)domainEvent);
 
     /// <summary>
@@ -340,8 +340,8 @@ public sealed class EventTypeBindings
     /// own type and not a second wire format.
     /// </para>
     /// </summary>
-    private static Func<byte[], IDomainEvent?> ReaderFor<T>()
-        where T : class, IDomainEvent =>
+    private static Func<byte[], IEvent?> ReaderFor<T>()
+        where T : class, IEvent =>
         // AsSpan() picks the ReadOnlySpan<byte> overload explicitly: the other one takes a string, and a
         // byte[] must never be reinterpreted as text.
         data => JsonSerializer.Deserialize<T>(data.AsSpan());
@@ -404,20 +404,20 @@ internal sealed class EventTypeBindingsTable
 {
     private readonly FrozenDictionary<Type, string> _tagByType;
     private readonly FrozenDictionary<string, Type> _typeByTag;
-    private readonly FrozenDictionary<Type, Func<IDomainEvent, byte[]>> _writeByType;
+    private readonly FrozenDictionary<Type, Func<IEvent, byte[]>> _writeByType;
 
     // The OPENING BYTES of a bound line, per type (M2): `{"$type":"<tag>` is permanent wire format for a
     // given binding, so it is built once here and the append hot path only writes it — no interpolation
     // and no UTF-8 encoding per event.
     private readonly FrozenDictionary<Type, byte[]> _prefixByType;
-    private readonly FrozenDictionary<string, Func<byte[], IDomainEvent?>> _readByTag;
+    private readonly FrozenDictionary<string, Func<byte[], IEvent?>> _readByTag;
     private readonly FrozenSet<string> _defaultTags;
 
     internal EventTypeBindingsTable(
         IReadOnlyDictionary<Type, string> tagByType,
         IReadOnlyDictionary<string, Type> typeByTag,
-        IReadOnlyDictionary<Type, Func<IDomainEvent, byte[]>> writeByType,
-        IReadOnlyDictionary<string, Func<byte[], IDomainEvent?>> readByTag,
+        IReadOnlyDictionary<Type, Func<IEvent, byte[]>> writeByType,
+        IReadOnlyDictionary<string, Func<byte[], IEvent?>> readByTag,
         IReadOnlyCollection<string> defaultTags,
         int frameworkDefaultCount
     )
@@ -472,7 +472,7 @@ internal sealed class EventTypeBindingsTable
     internal bool TryGetBinding(
         Type eventType,
         out string tag,
-        out Func<IDomainEvent, byte[]> write,
+        out Func<IEvent, byte[]> write,
         out byte[] prefix
     )
     {
@@ -509,11 +509,7 @@ internal sealed class EventTypeBindingsTable
     /// generic that deserializes it (D4). One lookup for the same reason the write side takes one — the
     /// tag, the type and the two delegates are one registration.
     /// </summary>
-    internal bool TryGetReadBinding(
-        string tag,
-        out Type eventType,
-        out Func<byte[], IDomainEvent?> read
-    )
+    internal bool TryGetReadBinding(string tag, out Type eventType, out Func<byte[], IEvent?> read)
     {
         ArgumentNullException.ThrowIfNull(tag);
 

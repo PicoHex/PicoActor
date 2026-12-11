@@ -38,7 +38,7 @@ via `Send` (fire-and-forget) or `AskAsync` (request-reply).
 
 PicoActor is **message-driven**: every interaction is a message. Commands
 (`ICommand`) are directed messages delivered through the mailbox (1:1,
-optional response); domain events (`IDomainEvent`) are broadcast messages
+optional response); domain events (`IEvent`) are broadcast messages
 published through PicoMediator (1:N, no response). Events are messages too —
 the cross-aggregate collaboration pattern is a single loop:
 event → subscriber → translated command → mailbox. There is no other way to
@@ -112,7 +112,9 @@ interfaces and base classes.
 | `IActor` | Base interface — provides `Id` (UUID v7) |
 | `IActorSystem` | Runtime contract — Register, CreateAsync, FindAggregateIds, GetAsync, Send, AskAsync, StopAsync, RequestStop, StopAllAsync, ExecuteSaga, ResumeInterruptedSagasAsync |
 | `ICommand` | Marker interface for commands |
-| `IDomainEvent` | Marker interface for domain events |
+| `IEvent` | Marker interface for a **fact that happened** — the only type an event stream accepts (`IEvent : INotification`) |
+| `INotification` | Anything broadcastable that is **not** promised to be a fact — progress, diagnostics, the transport envelope |
+| `IMessage` | Root marker from PicoMediator: `ICommand` and `INotification` both derive from it |
 | `IEventSourcedActor` | Optional interface — Version, ReplayEvents, CommitEvents |
 | `IEventStore` | Persistence contract — AppendAsync (optimistic concurrency), LoadAsync, PeekFirstAsync |
 | `Actor` | Abstract base — mailbox, consumption loop, SignalReady, StopAsync |
@@ -176,7 +178,7 @@ public sealed class Counter : EventSourcedActor
         return default;
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         switch (@event)
         {
@@ -299,7 +301,7 @@ using PicoActor.EventStore.Jsonl;
 // append throws.
 [PicoDerivedType(typeof(CounterCreated), "counter-created")]
 [PicoDerivedType(typeof(CounterIncremented), "counter-incremented")]
-public abstract record CounterEvent : IDomainEvent;
+public abstract record CounterEvent : IEvent;
 
 public sealed record CounterCreated(int Initial) : CounterEvent;
 
@@ -397,7 +399,7 @@ batch whose first event is of another type still appends to the name the stream 
 
 #### Framework events (event type bindings)
 
-`SagaCompleted`/`SagaFailed` are `sealed`, derive from `IDomainEvent` and not from your `TEventBase`, so a
+`SagaCompleted`/`SagaFailed` are `sealed`, derive from `IEvent` and not from your `TEventBase`, so a
 saga stream holds a type your serializer never met. `JsonlEventStoreOptions.EventTypeBindings` routes
 framework events into the same store — the framework pre-registers `SagaCompleted → PicoActorSagaCompleted`
 and `SagaFailed → PicoActorSagaFailed` (`TryAdd`, so your own `Add<T>(tag)` wins; `FrameworkDefaultCount`
@@ -431,7 +433,7 @@ is how many defaults were actually applied, `0…2`, and `RegisteredCount` is th
   before the store is constructed: the constructor **freezes and copies** the table, so a later `Add`
   throws instead of being silently ignored. One type has exactly one tag and one tag names exactly one
   type (the same pair again is a no-op **before the freeze**; a tag is non-blank and carries no quote,
-  backslash or control character). A base that already covers the framework events (`IDomainEvent`
+  backslash or control character). A base that already covers the framework events (`IEvent`
   itself) is refused at construction — they would be both ordinary and bound events — and so is a bound
   type assignable to `TEventBase`. `with` copies the **reference**: a clone and its original share one
   table, frozen state included, so a clone's `Add` throws and names the *other* store — build
@@ -512,7 +514,7 @@ public sealed class OrderSaga : SagaActor
         return null;
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         switch (@event)
         {
@@ -671,22 +673,29 @@ a logger is automatically injected.
 public sealed class PostgresEventStore : IEventStore
 {
     public ValueTask<ulong> AppendAsync(Guid actorId, ulong expectedVersion,
-        IReadOnlyList<IDomainEvent> events) { /* INSERT with concurrency check */ }
+        IReadOnlyList<IEvent> events) { /* INSERT with concurrency check */ }
 
-    public ValueTask<IReadOnlyList<IDomainEvent>> LoadAsync(Guid actorId)
+    public ValueTask<IReadOnlyList<IEvent>> LoadAsync(Guid actorId)
     { /* SELECT ordered by version */ }
 
-    public ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId)
+    public ValueTask<IEvent?> PeekFirstAsync(Guid actorId)
     { /* SELECT first event (recovery enumeration) */ }
 }
 ```
 
 ### Event Outflow (PicoMediator)
 
-`IDomainEvent : IEvent` — domain events are first-class PicoMediator
+`IEvent : INotification` — domain events are first-class PicoMediator
 notifications. After persist+mutate, the framework publishes them as context
 envelopes through the `IDomainEventPublisher` hook; replay (recovery) never
 republishes.
+
+**Message taxonomy (from PicoMediator):** every message derives from `IMessage`. `ICommand` is an
+intent and may answer; `INotification` is a broadcast that is not promised to be a fact; `IEvent`
+is a notification that **is** a fact, and is therefore the only type `IEventStore` accepts. The
+transport envelope (`DomainEventEnvelope`) is deliberately an `INotification` and never an `IEvent`
+— it is broadcastable, never appendable. Decide in that order: answers something → `ICommand`;
+a fact you may store or replay → `IEvent`; otherwise broadcast → `INotification`.
 
 `MediatorDomainEventPublisher` is the out-of-the-box adapter: it wraps each
 event in a `DomainEventEnvelope(actorId, version, event)` and publishes it via
@@ -808,7 +817,7 @@ Notes:
 
 | Package | Target | Description |
 |---------|--------|-------------|
-| [PicoActor.Abs](https://www.nuget.org/packages/PicoActor.Abs) | `net11.0` | Core abstractions: `IActor`, `IActorSystem`, `ICommand`, `IDomainEvent`, `IEventStore`, `Actor`, `EventSourcedActor`, `SagaActor` — plus subscription types (`IDomainEventSubscriber<TEvent>`, `DomainEventEnvelope`, `ICommandSender`) and the embedded `PicoActor.Gen` analyzer (declare-and-subscribe) |
+| [PicoActor.Abs](https://www.nuget.org/packages/PicoActor.Abs) | `net11.0` | Core abstractions: `IActor`, `IActorSystem`, `ICommand`, `IEvent`, `IEventStore`, `Actor`, `EventSourcedActor`, `SagaActor` — plus subscription types (`IDomainEventSubscriber<TEvent>`, `DomainEventEnvelope`, `ICommandSender`) and the embedded `PicoActor.Gen` analyzer (declare-and-subscribe) |
 | [PicoActor](https://www.nuget.org/packages/PicoActor) | `net11.0` | Runtime: `ActorSystem`, `MediatorDomainEventPublisher` (envelope event outflow), PicoDI integration (`AddPicoActor` auto-wires IMediator + ICommandSender) |
 | [PicoActor.EventStore.InMemory](https://www.nuget.org/packages/PicoActor.EventStore.InMemory) | `net11.0` | The in-memory store (`InMemoryEventStore`, moved out of `PicoActor` in v2026.9) + `AddPicoActorInMemoryStore()` |
 | [PicoActor.EventStore.Jsonl](https://www.nuget.org/packages/PicoActor.EventStore.Jsonl) | `net11.0` | Durable JSONL event store: append-only, optimistic concurrency, tail-only rebuild via `IEventLogReader`, atomic snapshot sidecars, AOT-safe (PicoJetson) — plus the embedded `PICOSTORE001` registration analyzer |

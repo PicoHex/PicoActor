@@ -11,9 +11,9 @@ internal sealed record SpaAdd(int Delta) : ICommand;
 
 internal sealed record SpaGet : ICommand;
 
-internal sealed record SpaValueSet(int Value) : IDomainEvent;
+internal sealed record SpaValueSet(int Value) : IEvent;
 
-internal sealed record SpaValueAdded(int Delta) : IDomainEvent;
+internal sealed record SpaValueAdded(int Delta) : IEvent;
 
 internal sealed class SpaCounter : EventSourcedActor
 {
@@ -44,7 +44,7 @@ internal sealed class SpaCounter : EventSourcedActor
         return new ValueTask<object?>((object?)null);
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         MutateCalls++;
         switch (@event)

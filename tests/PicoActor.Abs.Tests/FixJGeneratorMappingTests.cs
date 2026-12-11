@@ -36,7 +36,7 @@ public sealed class FixJGeneratorMappingTests
         """;
 
     private const string PaidEvent = """
-        public record Paid(int Id) : IDomainEvent;
+        public record Paid(int Id) : IEvent;
 
         """;
 

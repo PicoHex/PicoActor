@@ -73,7 +73,7 @@ Documented, not testable in-repo: PicoAgent adoption (file rename, second codec,
 **Interfaces:** Produces `PicoActor.TestSupport.EventLogReaderConformanceBase`, `ConformanceEvent`, `SSnapshotAdded` (public).
 
 - [ ] **Step 1:** project: `net10.0`, `IsTestProject=false`, `PackageReference` TUnit **and PicoJetson** with `PrivateAssets="none"` (spelled out: the default `contentfiles;analyzers;build` cuts the generator and `build/PicoJetson.targets` off — this project is a registration consumer, so it needs both), `ProjectReference` to `PicoActor.Abs` only.
-- [ ] **Step 2:** move the base (namespace `PicoActor.TestSupport`); seed: `public abstract record ConformanceEvent : IDomainEvent` with `[PicoDerivedType(typeof(SSnapshotAdded), "ss-added")]`; `public sealed record SSnapshotAdded(int Delta) : ConformanceEvent` (name kept — `RebuildReaderPathTests.cs:280` uses it).
+- [ ] **Step 2:** move the base (namespace `PicoActor.TestSupport`); seed: `public abstract record ConformanceEvent : IEvent` with `[PicoDerivedType(typeof(SSnapshotAdded), "ss-added")]`; `public sealed record SSnapshotAdded(int Delta) : ConformanceEvent` (name kept — `RebuildReaderPathTests.cs:280` uses it).
 - [ ] **Step 3:** `PicoActor.Tests` references TestSupport; add `global using PicoActor.TestSupport;`; delete the local declarations. Run `dotnet test --project tests/PicoActor.Tests/PicoActor.Tests.csproj --no-progress` → **229/229**; `dotnet restore` the project so its local `packages.lock.json` record picks up the new transitive PicoJetson (the file is gitignored: restore it, do not commit it).
 - [ ] **Step 4: Commit** `git add tests/PicoActor.TestSupport tests/PicoActor.Tests && git commit -m "test: share the conformance base and a polymorphic seed event"`.
 
@@ -211,7 +211,7 @@ CorruptFirstLine_YieldsNoId_NoThrow    // ListAggregateIdsAsync skips it (PeekFi
 
 ### Task 4: `PICOSTORE001` analyzer
 
-**Step 0 (project):** `tests/PicoActor.EventStore.Gen.Tests/` — `OutputType=Exe`, TUnit, `Microsoft.CodeAnalysis.CSharp` (`PrivateAssets="all"`), `ProjectReference` to `PicoActor.Abs` (the test compilation needs `IDomainEvent` metadata) and a `ProjectReference` to `src/PicoActor.EventStore.Gen` with `OutputItemType="Analyzer"` (the `ActorSubscriberGeneratorOutputTests` pattern instantiates the generator, so the assembly must be referenced — do **not** set `ReferenceOutputAssembly="false"`).
+**Step 0 (project):** `tests/PicoActor.EventStore.Gen.Tests/` — `OutputType=Exe`, TUnit, `Microsoft.CodeAnalysis.CSharp` (`PrivateAssets="all"`), `ProjectReference` to `PicoActor.Abs` (the test compilation needs `IEvent` metadata) and a `ProjectReference` to `src/PicoActor.EventStore.Gen` with `OutputItemType="Analyzer"` (the `ActorSubscriberGeneratorOutputTests` pattern instantiates the generator, so the assembly must be referenced — do **not** set `ReferenceOutputAssembly="false"`).
 
 **Files:** `src/PicoActor.EventStore.Gen/` (copy `PicoActor.Gen.csproj`: `TreatAsLocalProperty="PublishAot"`, `PublishAot=false`, `TargetFramework=netstandard2.0`, `IsPackable=false`, `EnforceExtendedAnalyzerRules=true`, `IsRoslynComponent=true`, `NoWarn RS2008;RS1041;NU5128`, `Microsoft.CodeAnalysis.CSharp PrivateAssets=all`, `GenerateDependencyFile=false`); Jsonl csproj gets the two-item pair.
 
@@ -220,12 +220,12 @@ CorruptFirstLine_YieldsNoId_NoThrow    // ListAggregateIdsAsync skips it (PeekFi
 - [ ] **Step 1: failing tests** (in-process compilation):
 
 ```csharp
-Analyzer_FlagsUnregisteredEvent          // class E : IDomainEvent, no base attribute -> exactly one PICOSTORE001
+Analyzer_FlagsUnregisteredEvent          // class E : IEvent, no base attribute -> exactly one PICOSTORE001
 Analyzer_Silent_WhenBaseRegistersDerived // base with [PicoDerivedType] -> zero
 Analyzer_Reports_PicoSerializableOnlyDerived // derived with only [PicoSerializable] -> one
 ```
 
-- [ ] **Step 2: implement** — **no ProjectReference to Abs** (netstandard2.0): match `global::PicoActor.Abs.IDomainEvent` and the attribute FQN `global::PicoSerDe.PicoDerivedTypeAttribute` (it lives in `PicoSerDe.Core`, transitive via PicoJetson) by metadata name; predicate: the type is not listed by any `[PicoDerivedType]` on a base in the compilation/references.
+- [ ] **Step 2: implement** — **no ProjectReference to Abs** (netstandard2.0): match `global::PicoActor.Abs.IEvent` and the attribute FQN `global::PicoSerDe.PicoDerivedTypeAttribute` (it lives in `PicoSerDe.Core`, transitive via PicoJetson) by metadata name; predicate: the type is not listed by any `[PicoDerivedType]` on a base in the compilation/references.
 - [ ] **Step 3:** wire the two-item pair into the Jsonl csproj; run `dotnet test --project tests/PicoActor.EventStore.Gen.Tests/PicoActor.EventStore.Gen.Tests.csproj --no-progress -- --treenode-filter "/*/*/AnalyzerTests/*"`; `dotnet build src/PicoActor.EventStore.Jsonl/PicoActor.EventStore.Jsonl.csproj -c Release` (the slnx is wired in Task 5, so build the project directly) → 0 warnings; `dotnet csharpier format src/PicoActor.EventStore.Gen tests/PicoActor.EventStore.Gen.Tests`; Commit `git add src/PicoActor.EventStore.Gen tests/PicoActor.EventStore.Gen.Tests && git commit -m "feat(store): flag unregistered domain events at compile time"`.
 
 ---

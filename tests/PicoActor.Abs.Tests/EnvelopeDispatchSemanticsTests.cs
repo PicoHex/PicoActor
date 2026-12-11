@@ -7,7 +7,7 @@ namespace PicoActor.Abs.Tests;
 // these tests exercise emitted code end to end, never a mirror of it.
 
 /// <summary>A base event with a subscriber; its leaf has none of its own.</summary>
-internal abstract record LeafProbeBase(int Value) : IDomainEvent;
+internal abstract record LeafProbeBase(int Value) : IEvent;
 
 internal sealed record LeafProbeLeaf(int Value) : LeafProbeBase(Value);
 
@@ -35,7 +35,7 @@ internal sealed class LeafProbeBaseHandler : IDomainEventSubscriber<LeafProbeBas
 /// most-specific-first (see ActorSubscriberGeneratorOutputTests). Found while writing this test;
 /// upstream, out of this lane's scope, reported rather than worked around silently.
 /// </summary>
-internal abstract record BothProbeBase(int Value) : IDomainEvent;
+internal abstract record BothProbeBase(int Value) : IEvent;
 
 internal sealed record BothProbeLeaf(int Value) : BothProbeBase(Value);
 
@@ -110,7 +110,7 @@ public sealed class EnvelopeDispatchSemanticsTests
     /// <see cref="ISubscriber{TEvent}"/> of <see cref="DomainEventEnvelope"/> — the real
     /// fan-out, so these tests do not depend on how many of them the generator emitted.
     /// </summary>
-    private static async Task PublishAsync(ISvcScope scope, IDomainEvent e)
+    private static async Task PublishAsync(ISvcScope scope, IEvent e)
     {
         var envelope = new DomainEventEnvelope(Guid.CreateVersion7(), 1ul, e);
         if (!scope.TryGetServices(typeof(ISubscriber<DomainEventEnvelope>), out var bridges))

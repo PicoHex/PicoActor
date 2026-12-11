@@ -21,11 +21,7 @@ public interface IEventStore
     /// numbers events differently silently corrupts recovery.
     /// </para>
     /// </summary>
-    ValueTask<ulong> AppendAsync(
-        Guid actorId,
-        ulong expectedVersion,
-        IReadOnlyList<IDomainEvent> events
-    );
+    ValueTask<ulong> AppendAsync(Guid actorId, ulong expectedVersion, IReadOnlyList<IEvent> events);
 
     /// <summary>
     /// Load all events for an actor, ordered by version ascending.
@@ -37,7 +33,7 @@ public interface IEventStore
     /// the events after the snapshot, so a lazy store pays for the tail and nothing else.
     /// </para>
     /// </summary>
-    ValueTask<IReadOnlyList<IDomainEvent>> LoadAsync(Guid actorId);
+    ValueTask<IReadOnlyList<IEvent>> LoadAsync(Guid actorId);
 
     /// <summary>
     /// Read only the FIRST event of a stream, without parsing the remaining
@@ -46,5 +42,5 @@ public interface IEventStore
     /// not O(total events). Returns null when the stream does not exist or
     /// yields no deserializable event.
     /// </summary>
-    ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId);
+    ValueTask<IEvent?> PeekFirstAsync(Guid actorId);
 }

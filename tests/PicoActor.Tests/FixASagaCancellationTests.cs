@@ -50,7 +50,7 @@ internal sealed class FixACancelSaga : SagaActor
     // No step advance on recovery — this saga only models in-flight work.
     protected override ValueTask ResumeAsync() => default;
 
-    protected override void Mutate(IDomainEvent @event) { }
+    protected override void Mutate(IEvent @event) { }
 }
 
 public sealed class FixASagaCancellationTests

@@ -345,7 +345,7 @@ public sealed class BoundEventReadTests
         _ = cancellationToken;
         using var temp = new TempRoot();
 
-        // IDomainEvent is the interface every event implements — the tempting generic argument, and
+        // IEvent is the interface every event implements — the tempting generic argument, and
         // the one that cannot work: [PicoDerivedType] is a type attribute on the BASE, and a type the
         // framework's own terminal events are assignable to would make them both ordinary and bound.
         var options = new JsonlEventStoreOptions();
@@ -353,7 +353,7 @@ public sealed class BoundEventReadTests
         Exception? error = null;
         try
         {
-            _ = new JsonlEventStore<IDomainEvent>(temp.Root, options);
+            _ = new JsonlEventStore<IEvent>(temp.Root, options);
         }
         catch (Exception ex)
         {
@@ -370,9 +370,7 @@ public sealed class BoundEventReadTests
             .That(message.Contains("interface", StringComparison.OrdinalIgnoreCase))
             .IsTrue();
         await Assert.That(message.Contains("[PicoDerivedType]", StringComparison.Ordinal)).IsTrue();
-        await Assert
-            .That(message.Contains(nameof(IDomainEvent), StringComparison.Ordinal))
-            .IsTrue();
+        await Assert.That(message.Contains(nameof(IEvent), StringComparison.Ordinal)).IsTrue();
 
         // Refused before anything is frozen or created: the directory holds no stream.
         await Assert.That(Directory.GetFiles(temp.Root).Length).IsEqualTo(0);
@@ -551,4 +549,4 @@ public sealed class BoundEventReadTests
 /// generated a serializer for it, which is the exact situation a consumer hits when it binds a type
 /// whose own assembly has no generation point.
 /// </summary>
-public sealed record NoGeneratedSerializerEvent(int Seq) : IDomainEvent;
+public sealed record NoGeneratedSerializerEvent(int Seq) : IEvent;

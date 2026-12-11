@@ -15,19 +15,19 @@ public sealed class ActorInitFailureTests
         public ValueTask<ulong> AppendAsync(
             Guid actorId,
             ulong expectedVersion,
-            IReadOnlyList<IDomainEvent> events
+            IReadOnlyList<IEvent> events
         )
         {
             throw new InvalidOperationException("Simulated persistence failure");
         }
 
-        public ValueTask<IReadOnlyList<IDomainEvent>> LoadAsync(Guid actorId)
+        public ValueTask<IReadOnlyList<IEvent>> LoadAsync(Guid actorId)
         {
-            return new ValueTask<IReadOnlyList<IDomainEvent>>(Array.Empty<IDomainEvent>());
+            return new ValueTask<IReadOnlyList<IEvent>>(Array.Empty<IEvent>());
         }
 
-        public ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId) =>
-            ValueTask.FromResult<IDomainEvent?>(null);
+        public ValueTask<IEvent?> PeekFirstAsync(Guid actorId) =>
+            ValueTask.FromResult<IEvent?>(null);
     }
 
     /// <summary>

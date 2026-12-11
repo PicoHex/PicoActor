@@ -104,7 +104,7 @@ are acyclic by construction:
 ```
 PicoActor.Abs (existing: IEventStore, IEventLogReader, IEventCursor,
   ↑     ↑      IEventStoreSnapshot + ActorSnapshot, IEventStoreEnumerator,
-  │     │      ConcurrencyException, IDomainEvent, EventSourcedActor, ISnapshotableActor)
+  │     │      ConcurrencyException, IEvent, EventSourcedActor, ISnapshotableActor)
   │     │
   │     └── PicoActor.EventStore.InMemory   (InMemoryEventStore + the DI default extension)
   │
@@ -118,7 +118,7 @@ PicoActor.Abs (existing: IEventStore, IEventLogReader, IEventCursor,
 | `src/PicoActor.EventStore.Jsonl/` | `JsonlEventStore<TEventBase>`; namespace `PicoActor.EventStore.Jsonl`; references `PicoActor.Abs`, `PicoJetson` (CPM `2026.13.*`, **`PrivateAssets="none"`** — the default value `contentfiles;analyzers;build` writes `exclude="Build,Analyzers"` and cuts the generator plus `build/PicoJetson.targets` off every consumer), `PicoLog.Abs` (**`PrivateAssets="Build"`**, the repo convention) |
 | `src/PicoActor.EventStore.Gen/` | `netstandard2.0`, `IsPackable=false`, `IsRoslynComponent=true`; embedded into the **Jsonl** package via the **two-item pair**: `ProjectReference ... OutputItemType="Analyzer" ReferenceOutputAssembly="false"` **and** `<None Include="../PicoActor.EventStore.Gen/bin/$(Configuration)/netstandard2.0/PicoActor.EventStore.Gen.dll" Pack="true" PackagePath="analyzers/dotnet/cs" />` (release.yml packs independently; a `None` without the `ProjectReference` packs a missing dll) |
 | `PicoActor` (core) | keeps `ActorSystem`, options, DI; **no** concrete store |
-| `tests/PicoActor.TestSupport/` (new) | `EventLogReaderConformanceBase` + a `public abstract record ConformanceEvent : IDomainEvent` with `[PicoDerivedType(typeof(SSnapshotAdded), "ss-added")]` |
+| `tests/PicoActor.TestSupport/` (new) | `EventLogReaderConformanceBase` + a `public abstract record ConformanceEvent : IEvent` with `[PicoDerivedType(typeof(SSnapshotAdded), "ss-added")]` |
 | `tests/PicoActor.EventStore.InMemory.Tests/`, `tests/PicoActor.EventStore.Jsonl.Tests/` | split the store tests; no `EventStore.Abs.Tests` (nothing to assert in a contracts-only package) |
 | `PicoActor.slnx`, `ci.yml`, `release.yml`, `packages.lock.json` (each new project — a local, gitignored record since 2026-11-18; **not** committed), `api/PicoActor.EventStore.*.public.txt`, `samples/`, `scripts/verify-package.sh` | see §Repo surface |
 
@@ -153,7 +153,7 @@ namespace PicoActor.EventStore.Jsonl;
 
 public sealed class JsonlEventStore<TEventBase> :
     IEventStore, IEventLogReader, IEventStoreSnapshot, IEventStoreEnumerator
-    where TEventBase : class, IDomainEvent
+    where TEventBase : class, IEvent
 {
     public JsonlEventStore(string rootDirectory, JsonlEventStoreOptions? options = null);
     // throws ArgumentException for a null/empty root, ArgumentOutOfRangeException for
@@ -185,7 +185,7 @@ public sealed class EventTypeBindings
     internal EventTypeBindings();                             // the OPTIONS owns the table (D1): no
                                                               // free-floating registration
     public EventTypeBindings Add<T>(string tag)                // ROUTING ONLY (no serializer, no codegen)
-        where T : class, IDomainEvent;
+        where T : class, IEvent;
     public int RegisteredCount { get; }                        // consumer bindings + applied defaults
     public int FrameworkDefaultCount { get; }                  // the defaults actually APPLIED (0..2)
 }
@@ -299,7 +299,7 @@ discriminator property.
 
 Embeds in the Jsonl package (a project that only uses InMemory never pays):
 
-- Predicate: an `IDomainEvent` implementation whose type chain is **not** listed by any
+- Predicate: an `IEvent` implementation whose type chain is **not** listed by any
   `[PicoDerivedType]` on a base in the same compilation/references. `[PicoSerializable]` is not an
   escape hatch: a derived type with only `[PicoSerializable]` is reported too (that is the
   compile-clean, first-append-fatal shape).
@@ -497,7 +497,7 @@ refuses at its FIRST bound write — with no file created and no silent substitu
 | `Add<T>` for a type already bound to another tag, or a tag already naming another type | at the `Add` call | `InvalidOperationException` naming both tags/types; the same pair again is a no-op |
 | blank tag, or one containing `"`, `\` or a control character | at the `Add` call | `ArgumentOutOfRangeException` — the tag is spliced unescaped, so the damage would surface on read-back |
 | `Add<T>` after a store was constructed over those options | at the `Add` call | `InvalidOperationException` naming the store that froze the table (the store COPIES it, so the rule would apply to nothing) |
-| `TEventBase` already covers `SagaCompleted`/`SagaFailed` (`IDomainEvent` itself, or any base they derive from) | at **construction**, before the freeze | `InvalidOperationException`: they would be both ordinary and bound events — two routes, hence two tags — and the message says to use a class base of your own and let `EventTypeBindings` carry the framework events |
+| `TEventBase` already covers `SagaCompleted`/`SagaFailed` (`IEvent` itself, or any base they derive from) | at **construction**, before the freeze | `InvalidOperationException`: they would be both ordinary and bound events — two routes, hence two tags — and the message says to use a class base of your own and let `EventTypeBindings` carry the framework events |
 | a bound type assignable to `TEventBase` (the framework defaults make this reachable) | at **construction**, after the seed | `InvalidOperationException`: one type, one registration |
 | a bound type with **no generation point** in any loaded assembly | at the **first append** that carries it | `InvalidOperationException` naming the type and the missing serializer, with the remedy (a closed call site in the consumer's assembly). Nothing is written: no partial batch, no truncated line, no fallback encode as `TEventBase` |
 | a bound tag that a `[PicoDerivedType]` registration on `TEventBase` already declares (the base's own reader resolves it) | at **construction**, after the seed and before the freeze is committed | `InvalidOperationException` naming the tag and both types: **one tag, one owner**. The read path asks the bindings FIRST, so the collision would decode the base's own lines as the bound type — that event and its members gone, with no error on the line — which is why the store refuses instead |
@@ -760,7 +760,7 @@ number; element and flush counts, the exact bytes on disk, and the log are the o
   under `TypePrefix` the file is `SagaCompleted-<id:D>.jsonl` — never the store's base type, never the tag
   — and a COLD store enumerates it with `FilesOpened` still `0`.
 - **Bnd5 — neither base nor bound** (`Bnd5_UnboundEvent_IsRefused_WithTheRemedy`): an event that is only an
-  `IDomainEvent` is refused with the EXISTING wording preserved verbatim (including the offending `index`),
+  `IEvent` is refused with the EXISTING wording preserved verbatim (including the offending `index`),
   the second remedy (`EventTypeBindings`) appended, and nothing created on disk.
 - **Bnd10 — the naming format changes a name, never a line** (`Bnd10_IdOnly_And_TypePrefix_Agree`): the
   same mixed batch written under `IdOnly` and under `TypePrefix` (separate roots) produces byte-identical
@@ -802,7 +802,7 @@ number; element and flush counts, the exact bytes on disk, and the log are the o
   `ListAggregateIdsAsync(nameof(SagaCompleted))`, is **not** counted `ForeignFormatFiles`, is not a skipped
   name and raises no Warning.
 - **Bnd12 — an interface base cannot carry the registration**
-  (`Bnd12_InterfaceBase_IsRefusedAtConstruction`): `JsonlEventStore<IDomainEvent>` throws before anything is
+  (`Bnd12_InterfaceBase_IsRefusedAtConstruction`): `JsonlEventStore<IEvent>` throws before anything is
   frozen or created, and the message names the KIND of type that is wrong (`interface`,
   `[PicoDerivedType]`) rather than a missing registration line.
 - **Bnd13 — only the FIRST member is a discriminator** (`Bnd13_NonFirstDiscriminator_IsTreatedAsAbsent`): a
@@ -844,7 +844,7 @@ These are the cases the guard revisions added, and they live in the same three f
 | `release.yml` | explicit pack order: `PicoActor.Abs` → `PicoActor.EventStore.InMemory` → `PicoActor.EventStore.Jsonl` → `PicoActor`, each with `-p:RestoreAdditionalProjectSources=…/artifacts/nupkg` |
 | `packages.lock.json` | nothing to commit: every new project writes it as a local, gitignored record (no locked restore in CI — see the Superseded note) |
 | `api/PicoActor.EventStore.*.public.txt` | new packages → release.ps1 reports API changed; **do not** pre-refresh |
-| `samples/` | (a) add **both** `PicoActor.EventStore.InMemory` and `PicoActor.EventStore.Jsonl` project references; (b) add a `[PicoDerivedType]` event base (the existing sample events are bare `record : IDomainEvent` and cannot be used with the store); (c) append → rebuild to `Version == N` → open a **new** store instance and read `N` again → assert no sentinel file remains, in a temp dir that is deleted; `=== Done ===` stays the last line |
+| `samples/` | (a) add **both** `PicoActor.EventStore.InMemory` and `PicoActor.EventStore.Jsonl` project references; (b) add a `[PicoDerivedType]` event base (the existing sample events are bare `record : IEvent` and cannot be used with the store); (c) append → rebuild to `Version == N` → open a **new** store instance and read `N` again → assert no sentinel file remains, in a temp dir that is deleted; `=== Done ===` stays the last line |
 | `scripts/verify-package.sh` | **four edits**: (1) the `pack` section adds `src/PicoActor.EventStore.InMemory`; (2) the nuspec print loop adds that package; (3) the clean loop gains `picoactor.eventstore.inmemory`; (4) the probe references **only** that package (not `PicoActor`), plus a negative probe: `PicoActor` alone + `AddPicoActor()` must throw `InvalidOperationException` — that is the publish-face proof of C2 |
 | `PicoActor.csproj` / `PicoActorDiExtensions` docs | drop "provides InMemoryEventStore"; the no-arg DI now throws without a registered store |
 | `Directory.Packages.props` | add `PicoJetson` `2026.13.*`; add `PicoActor.EventStore.InMemory` and `PicoActor.EventStore.Jsonl` at `$(Version)` (the repo's own-package convention); Gen is not in CPM (`IsPackable=false`) |
@@ -865,12 +865,12 @@ These are the cases the guard revisions added, and they live in the same three f
 ## Resolved decisions
 
 1. `TEventBase` must be a **class**: `[PicoPolymorphic]` is `AttributeUsage(Class | Struct)`, and
-   `IDomainEvent` is an interface.
+   `IEvent` is an interface.
 2. `FlushToDisk` defaults to `false`; power-loss corruption is documented, not repaired.
 3. Flat `<id>.jsonl`; sharding is a later change behind the same API.
 4. No `IAsyncDisposable` on the store; cursors are disposable.
 5. **No `PicoActor.EventStore.Abs`**: contracts stay in `PicoActor.Abs` (Option A). A true store
-   contracts package would need `IDomainEvent`/`IEvent` to move into a shared kernel package first
+   contracts package would need `IEvent`/`IEvent` to move into a shared kernel package first
    — rejected for this design.
 6. **`FileNameFormat.IdOnly` stays the default** (rev-5 delta). `TypePrefix` is opt-in: it buys an
    enumeration with zero opens and costs one `stat` per append, and a default that renamed files

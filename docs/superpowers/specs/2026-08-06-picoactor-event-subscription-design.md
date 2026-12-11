@@ -52,8 +52,8 @@
 **用法示例**(订阅者 = 无状态翻译层,零注入依赖):
 
 ```csharp
-// 1. 定义事件(既有,IDomainEvent : IEvent)
-public sealed record OrderPaid(Guid OrderId, decimal Amount) : IDomainEvent;
+// 1. 定义事件(既有,IEvent : IEvent)
+public sealed record OrderPaid(Guid OrderId, decimal Amount) : IEvent;
 
 // 2. 定义订阅者 —— PicoActor.Gen 自动注册,组合根零配置
 public sealed class OrderPaidHandler : IDomainEventSubscriber<OrderPaid>
@@ -78,25 +78,25 @@ public sealed class OrderPaidHandler : IDomainEventSubscriber<OrderPaid>
 namespace PicoActor.Abs;
 
 /// <summary>订阅者契约:接收类型化事件 + 上下文信封,翻译为命令发给 actor。</summary>
-public interface IDomainEventSubscriber<in TEvent> where TEvent : IDomainEvent
+public interface IDomainEventSubscriber<in TEvent> where TEvent : IEvent
 {
     ValueTask Handle(DomainEventEnvelope<TEvent> envelope, ICommandSender sender, CancellationToken ct = default);
 }
 
 /// <summary>交付给 handler 的类型化信封。Event 已保证是 TEvent(由 bridge 类型测试保证)。</summary>
 public sealed record DomainEventEnvelope<TEvent>(Guid ActorId, ulong Version, TEvent Event)
-    where TEvent : IDomainEvent;
+    where TEvent : IEvent;
 
-/// <summary>传输信封。实现 IEvent 但不实现 IDomainEvent —— 永不入事件存储,语义诚实。</summary>
-public sealed record DomainEventEnvelope(Guid ActorId, ulong Version, IDomainEvent Event) : IEvent;
+/// <summary>传输信封。实现 IEvent 但不实现 IEvent —— 永不入事件存储,语义诚实。</summary>
+public sealed record DomainEventEnvelope(Guid ActorId, ulong Version, IEvent Event) : IEvent;
 ```
 
 **为什么传输信封是非泛型**(四步论证):
 
 1. 泛型是编译期特性——`DomainEventEnvelope<T>` 的 `T` 必须在编译时实例化;运行时"知道类型"只能靠反射(`MakeGenericMethod`),AOT 禁止
-2. 发布点必然在运行时库(persist+mutate 之后触发,replay 永不发布),而运行时库不引用 app 事件类型;事件以 `IDomainEvent` 身份入列 `List<IDomainEvent>`(异构批量,一条命令可产 N 种事件),具体类型在集合边界被 C# 擦除
+2. 发布点必然在运行时库(persist+mutate 之后触发,replay 永不发布),而运行时库不引用 app 事件类型;事件以 `IEvent` 身份入列 `List<IEvent>`(异构批量,一条命令可产 N 种事件),具体类型在集合边界被 C# 擦除
 3. 生成代码(SG)的类型知识在 app 程序集,运行时库代码不能调用 app 代码——发布循环里没有 app 侧生成代码的执行点,类型知识物理不可达
-4. 因此跨库边界的传输对象必须是自描述袋子(actorId + version + `IDomainEvent`);具体类型在订阅侧由生成 bridge 的 `is TEvent` 静态窄化恢复,构造泛型信封交付——与 PicoMediator `Publish(IEvent)` + 生成 dispatcher 的形状同构
+4. 因此跨库边界的传输对象必须是自描述袋子(actorId + version + `IEvent`);具体类型在订阅侧由生成 bridge 的 `is TEvent` 静态窄化恢复,构造泛型信封交付——与 PicoMediator `Publish(IEvent)` + 生成 dispatcher 的形状同构
 
 ### 4.2 PicoActor.Abs · 新文件 `ICommandSender.cs`
 
@@ -164,7 +164,7 @@ public interface ICommandSender
 | 变更 | 迁移 |
 |---|---|
 | `ISubscriber<TEvent>`(PicoMediator 直连)不再收到 PicoActor 领域事件 | 改为实现 `IDomainEventSubscriber<TEvent>`;需要上下文时读 `envelope.ActorId/Version` |
-| `ISubscriber<IDomainEvent>` 统一订阅者同理失效 | 同上(逐事件类型订阅) |
+| `ISubscriber<IEvent>` 统一订阅者同理失效 | 同上(逐事件类型订阅) |
 | 自定义 `IDomainEventPublisher` | **不受影响**(接口契约不变;其输出格式自定) |
 
 测试更新:`MediatorIntegrationTests` 等改为信封断言(actorId/version 精确匹配)。

@@ -525,20 +525,20 @@ public sealed class ActorSubscriberGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// Whether <paramref name="type"/> implements PicoActor.Abs.IDomainEvent — a subscriber can
+    /// Whether <paramref name="type"/> implements PicoMediator.Abs.IEvent — a subscriber can
     /// only be declared for such a type, so nothing else can appear in a switch arm.
     /// </summary>
     private static bool ImplementsDomainEvent(INamedTypeSymbol type) =>
         type.AllInterfaces.Any(static i => IsDomainEventInterface(i));
 
     /// <summary>
-    /// Whether <paramref name="type"/> IS PicoActor.Abs.IDomainEvent (the marker interface
+    /// Whether <paramref name="type"/> IS PicoMediator.Abs.IEvent (the marker interface
     /// itself, not an implementation of it).
     /// </summary>
     private static bool IsDomainEventInterface(INamedTypeSymbol type) =>
         !type.IsGenericType
-        && type.ContainingNamespace.ToDisplayString() == "PicoActor.Abs"
-        && type.MetadataName == "IDomainEvent";
+        && type.ContainingNamespace.ToDisplayString() == "PicoMediator.Abs"
+        && type.MetadataName == "IEvent";
 
     /// <summary>
     /// Namespace-locked scan: only PicoActor.Abs.IDomainEventSubscriber&lt;TEvent&gt; counts —
@@ -843,7 +843,7 @@ public sealed class ActorSubscriberGenerator : IIncrementalGenerator
         sb.AppendLine("        global::PicoActor.Abs.DomainEventEnvelope envelope,");
         sb.AppendLine("        TEvent e,");
         sb.AppendLine("        global::System.Threading.CancellationToken ct)");
-        sb.AppendLine("        where TEvent : global::PicoActor.Abs.IDomainEvent");
+        sb.AppendLine("        where TEvent : global::PicoMediator.Abs.IEvent");
         sb.AppendLine(
             "        => global::PicoActor.Abs.EnvelopeSubscriberBridges.Deliver(scope, envelope, e, ct);"
         );

@@ -11,9 +11,9 @@ namespace PicoActor.Tests;
 /// <summary>In-test PicoMediator stand-in — IDomainEventPublisher fanout dispatch.</summary>
 internal sealed class MiniMediator : IDomainEventPublisher
 {
-    public Action<Guid, IReadOnlyList<IDomainEvent>>? OnEvents;
+    public Action<Guid, IReadOnlyList<IEvent>>? OnEvents;
 
-    public ValueTask PublishAsync(Guid actorId, ulong version, IReadOnlyList<IDomainEvent> events)
+    public ValueTask PublishAsync(Guid actorId, ulong version, IReadOnlyList<IEvent> events)
     {
         OnEvents?.Invoke(actorId, events);
         return default;
@@ -28,9 +28,9 @@ internal sealed record MarkPaid(Guid OrderId) : ICommand;
 
 internal sealed record GetPaymentStatus : ICommand;
 
-internal sealed record OrderCreated(Guid OrderId) : IDomainEvent;
+internal sealed record OrderCreated(Guid OrderId) : IEvent;
 
-internal sealed record OrderPaid(Guid OrderId) : IDomainEvent;
+internal sealed record OrderPaid(Guid OrderId) : IEvent;
 
 internal sealed class OrderActor : EventSourcedActor
 {
@@ -54,7 +54,7 @@ internal sealed class OrderActor : EventSourcedActor
         return default;
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         switch (@event)
         {
@@ -71,9 +71,9 @@ internal sealed record StartPayment(Guid OrderId) : ICommand;
 
 internal sealed record PaymentReceived(Guid OrderId) : ICommand;
 
-internal sealed record PaymentStep1Started(Guid OrderId) : IDomainEvent;
+internal sealed record PaymentStep1Started(Guid OrderId) : IEvent;
 
-internal sealed record PaymentStep2Done : IDomainEvent;
+internal sealed record PaymentStep2Done : IEvent;
 
 internal sealed class PaymentSaga : SagaActor
 {
@@ -119,7 +119,7 @@ internal sealed class PaymentSaga : SagaActor
         }
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         switch (@event)
         {

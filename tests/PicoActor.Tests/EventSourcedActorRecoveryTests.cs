@@ -20,13 +20,13 @@ public sealed class EventSourcedActorRecoveryTests
     /// </summary>
     private sealed class TransientFailingStore : IEventStore
     {
-        private readonly ConcurrentDictionary<Guid, List<IDomainEvent>> _streams = new();
+        private readonly ConcurrentDictionary<Guid, List<IEvent>> _streams = new();
         private int _callCount;
 
         public ValueTask<ulong> AppendAsync(
             Guid actorId,
             ulong expectedVersion,
-            IReadOnlyList<IDomainEvent> events
+            IReadOnlyList<IEvent> events
         )
         {
             var n = Interlocked.Increment(ref _callCount);
@@ -42,17 +42,17 @@ public sealed class EventSourcedActorRecoveryTests
             return new ValueTask<ulong>((ulong)stream.Count);
         }
 
-        public ValueTask<IReadOnlyList<IDomainEvent>> LoadAsync(Guid actorId)
+        public ValueTask<IReadOnlyList<IEvent>> LoadAsync(Guid actorId)
         {
             if (_streams.TryGetValue(actorId, out var stream))
-                return new ValueTask<IReadOnlyList<IDomainEvent>>(stream.AsReadOnly());
-            return new ValueTask<IReadOnlyList<IDomainEvent>>(Array.Empty<IDomainEvent>());
+                return new ValueTask<IReadOnlyList<IEvent>>(stream.AsReadOnly());
+            return new ValueTask<IReadOnlyList<IEvent>>(Array.Empty<IEvent>());
         }
 
-        public ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId) =>
+        public ValueTask<IEvent?> PeekFirstAsync(Guid actorId) =>
             _streams.TryGetValue(actorId, out var stream) && stream.Count > 0
                 ? new(stream[0])
-                : ValueTask.FromResult<IDomainEvent?>(null);
+                : ValueTask.FromResult<IEvent?>(null);
     }
 
     /// <summary>

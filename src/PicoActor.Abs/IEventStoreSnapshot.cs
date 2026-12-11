@@ -113,5 +113,5 @@ public interface ISnapshotableActor : IEventSourcedActor
     /// <paramref name="baseVersion"/> = 0 is a full replay (identical to
     /// <see cref="IEventSourcedActor.ReplayEvents"/>).
     /// </summary>
-    void ReplayEventsFrom(ulong baseVersion, IReadOnlyList<IDomainEvent> events);
+    void ReplayEventsFrom(ulong baseVersion, IReadOnlyList<IEvent> events);
 }

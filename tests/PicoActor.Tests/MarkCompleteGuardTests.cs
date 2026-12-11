@@ -1,6 +1,6 @@
 namespace PicoActor.Tests;
 
-internal sealed record GuardProbeEvent : IDomainEvent;
+internal sealed record GuardProbeEvent : IEvent;
 
 /// <summary>Calls MarkComplete inside Mutate — the legacy migration-era pattern that must fail loudly.</summary>
 internal sealed class MutateMarkCompleteSaga : SagaActor
@@ -14,7 +14,7 @@ internal sealed class MutateMarkCompleteSaga : SagaActor
         await Task.CompletedTask;
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         MarkComplete(); // legacy pattern: marking complete inside Mutate
     }
@@ -24,9 +24,9 @@ internal sealed record PendingStart : ICommand;
 
 internal sealed record PendingFinish : ICommand;
 
-internal sealed record PendingStep1 : IDomainEvent;
+internal sealed record PendingStep1 : IEvent;
 
-internal sealed record PendingStep2 : IDomainEvent;
+internal sealed record PendingStep2 : IEvent;
 
 /// <summary>First command only advances; second advances + MarkComplete — verifies pending is cleared after a failed flush.</summary>
 internal sealed class PendingProbeSaga : SagaActor
@@ -54,7 +54,7 @@ internal sealed class PendingProbeSaga : SagaActor
         await Task.CompletedTask;
     }
 
-    protected override void Mutate(IDomainEvent @event) { }
+    protected override void Mutate(IEvent @event) { }
 }
 
 /// <summary>MarkComplete called twice within the same message — only one SagaCompleted may be produced.</summary>
@@ -81,7 +81,7 @@ internal sealed class DoubleCompleteSaga : SagaActor
         await Task.CompletedTask;
     }
 
-    protected override void Mutate(IDomainEvent @event) { }
+    protected override void Mutate(IEvent @event) { }
 }
 
 /// <summary>Store that throws on the Nth AppendAsync call — pending-failure clearing verification.</summary>
@@ -95,7 +95,7 @@ internal sealed class FailOnceStore : IEventStore
     public ValueTask<ulong> AppendAsync(
         Guid actorId,
         ulong expectedVersion,
-        IReadOnlyList<IDomainEvent> events
+        IReadOnlyList<IEvent> events
     )
     {
         if (Interlocked.Increment(ref _callCount) == FailOnCall)
@@ -103,10 +103,9 @@ internal sealed class FailOnceStore : IEventStore
         return _inner.AppendAsync(actorId, expectedVersion, events);
     }
 
-    public ValueTask<IReadOnlyList<IDomainEvent>> LoadAsync(Guid actorId) =>
-        _inner.LoadAsync(actorId);
+    public ValueTask<IReadOnlyList<IEvent>> LoadAsync(Guid actorId) => _inner.LoadAsync(actorId);
 
-    public ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId) => _inner.PeekFirstAsync(actorId);
+    public ValueTask<IEvent?> PeekFirstAsync(Guid actorId) => _inner.PeekFirstAsync(actorId);
 }
 
 public sealed class MarkCompleteGuardTests
@@ -132,9 +131,7 @@ public sealed class MarkCompleteGuardTests
         {
             var ex = await Assert
                 .That(() =>
-                    ((IEventSourcedActor)actor).ReplayEvents(
-                        new IDomainEvent[] { new GuardProbeEvent() }
-                    )
+                    ((IEventSourcedActor)actor).ReplayEvents(new IEvent[] { new GuardProbeEvent() })
                 )
                 .Throws<InvalidOperationException>();
 

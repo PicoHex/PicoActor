@@ -34,7 +34,7 @@ MediatorEventDispatchers.PicoActor_Abs.g.cs(107,6): error CS0246: The type or na
 
 - netstandard2.0 消费集**无法生成 bridge** → 跨程序集基类型发布无法路由到具体订阅者
 - PicoActor 的具体后果：框架事件 `SagaCompleted`/`SagaFailed`（定义于 `PicoActor.Abs`）在 2026.8.1 下**无法被类型化订阅**（`ISubscriber<SagaCompleted>` 收不到——测试 canary 锁定为 0）
-- 框架事件只能走统一订阅者 `ISubscriber<IDomainEvent>`（base-key 直接订阅，见缺陷 2 契约）
+- 框架事件只能走统一订阅者 `ISubscriber<IEvent>`（base-key 直接订阅，见缺陷 2 契约）
 
 ### Workaround（PicoActor 已落地——2026-08-04 晚由 TFM 变更根治，workaround 已移除）
 
@@ -88,7 +88,7 @@ bridge 注册不得导致用户 base-key 订阅者被跳过：同键共存/追�
 
 ## 附加记录（非缺陷）
 
-- **PMGEN001**（基类型发布无可视具体事件诊断）在 `PicoActor` 主包适配器触发（`Publish<IDomainEvent>` 跨程序集）——`#pragma warning disable PMGEN001` 抑制，语义正确（bridge 在应用集编译时生成）
+- **PMGEN001**（基类型发布无可视具体事件诊断）在 `PicoActor` 主包适配器触发（`Publish<IEvent>` 跨程序集）——`#pragma warning disable PMGEN001` 抑制，语义正确（bridge 在应用集编译时生成）
 - **E1（PicoDI 2026.8.1）**：Singleton 工厂使用容器内部根 scope——PicoActor 的 captive dependency（自动接线绑定首解析 scope）已修复，契约测试重写为 `AutoWiring_ChildScopeFirstResolution_SurvivesDisposal`（GREEN）
 - **适配器 ODE 诊断**保留为防御（用户自建 publisher 场景），消息含 "root scope" 引导
 
@@ -98,7 +98,7 @@ bridge 注册不得导致用户 base-key 订阅者被跳过：同键共存/追�
 
 ```csharp
 // netstandard2.0 类库,引用 PicoMediator.Abs 2026.8.1,声明一个具体事件:
-public sealed record MyEvent(int Value) : IDomainEvent;   // IDomainEvent : IEvent
+public sealed record MyEvent(int Value) : IEvent;   // IEvent : IEvent
 
 // 构建 → MediatorEventDispatchers.*.g.cs 生成 → CS0400 (PicoDI 不存在) / CS0246 (ModuleInitializerAttribute)
 ```

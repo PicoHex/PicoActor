@@ -30,7 +30,7 @@ public sealed class ActorSubscriberGeneratorOutputTests
         using PicoMediator.Abs;
         using System.Threading;
 
-        public record Paid(int Id) : IDomainEvent;
+        public record Paid(int Id) : IEvent;
 
         public sealed class PaidHandler : IDomainEventSubscriber<Paid>
         {
@@ -44,7 +44,7 @@ public sealed class ActorSubscriberGeneratorOutputTests
                 => ValueTask.CompletedTask;
         }
 
-        public record Shipped(Guid Id) : IDomainEvent;
+        public record Shipped(Guid Id) : IEvent;
 
         public sealed class ShippedHandler : IDomainEventSubscriber<Shipped>
         {
@@ -212,7 +212,7 @@ public sealed class ActorSubscriberGeneratorOutputTests
         using System.Threading;
         using System.Threading.Tasks;
 
-        public abstract record OrderEvent(int Id) : IDomainEvent;
+        public abstract record OrderEvent(int Id) : IEvent;
 
         public sealed record OrderPaid(int Id) : OrderEvent(Id);
 
@@ -351,7 +351,7 @@ public sealed class ActorSubscriberGeneratorOutputTests
 
         public interface IMyDep { }
 
-        public record Paid(int Id) : IDomainEvent;
+        public record Paid(int Id) : IEvent;
 
         // Parameterless ctor declared FIRST: DI resolves the greediest ctor, so the
         // generated factory must pick the IMyDep one.
@@ -388,12 +388,12 @@ public sealed class ActorSubscriberGeneratorOutputTests
 
         namespace My
         {
-            public record Event(int Id) : IDomainEvent;
+            public record Event(int Id) : IEvent;
         }
 
         // Sanitizes to the same identifier as global::My.Event — used to collide as two
         // generated bridge CLASS names (CS0101); a generic registration cannot.
-        public record My_Event(int Id) : IDomainEvent;
+        public record My_Event(int Id) : IEvent;
 
         public sealed class EventHandler : IDomainEventSubscriber<My.Event>
         {
@@ -441,7 +441,7 @@ public sealed class ActorSubscriberGeneratorOutputTests
         using PicoMediator.Abs;
         using System.Threading;
 
-        public record Paid(int Id) : IDomainEvent;
+        public record Paid(int Id) : IEvent;
 
         public sealed record PaidHandler : IDomainEventSubscriber<Paid>
         {
@@ -466,7 +466,7 @@ public sealed class ActorSubscriberGeneratorOutputTests
         using PicoMediator.Abs;
         using System.Threading;
 
-        public record Paid(int Id) : IDomainEvent;
+        public record Paid(int Id) : IEvent;
 
         public sealed class PrivateCtorHandler : IDomainEventSubscriber<Paid>
         {
@@ -497,7 +497,7 @@ public sealed class ActorSubscriberGeneratorOutputTests
 
         public interface IMyDep { }
 
-        public record Paid(int Id) : IDomainEvent;
+        public record Paid(int Id) : IEvent;
 
         public sealed class InternalDepCtorHandler : IDomainEventSubscriber<Paid>
         {

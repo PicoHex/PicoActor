@@ -52,7 +52,7 @@ internal sealed class ProbeCounter : EventSourcedActor
         }
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         MutateCalls++;
         if (@event is SSnapshotAdded added)

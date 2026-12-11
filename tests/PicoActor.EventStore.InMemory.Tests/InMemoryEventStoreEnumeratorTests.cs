@@ -1,7 +1,7 @@
 namespace PicoActor.EventStore.InMemory.Tests;
 
 /// <summary>Second first-event type so the enumerator has something to filter out.</summary>
-public sealed record ProbeIgnored(int Seq) : IDomainEvent;
+public sealed record ProbeIgnored(int Seq) : IEvent;
 
 /// <summary>
 /// Enumeration capability contract: recovery enumeration is I/O-shaped work

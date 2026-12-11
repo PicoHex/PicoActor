@@ -38,7 +38,7 @@ public sealed class FixIGeneratorSuppressionTests
     // A subscriber the generator cannot emit (PICA002, Warning): a generic type has no
     // closed type to `new` in generated code.
     private const string GenericHandler = """
-        public record Paid(int Id) : IDomainEvent;
+        public record Paid(int Id) : IEvent;
 
         public sealed class GenericHandler<T> : IDomainEventSubscriber<Paid>
         {
@@ -50,7 +50,7 @@ public sealed class FixIGeneratorSuppressionTests
     // A subscriber the generated factory cannot construct (PICA001, Error): no accessible
     // instance constructor.
     private const string PrivateCtorHandler = """
-        public record Paid(int Id) : IDomainEvent;
+        public record Paid(int Id) : IEvent;
 
         public sealed class PrivateCtorHandler : IDomainEventSubscriber<Paid>
         {

@@ -69,7 +69,7 @@ public sealed class JsonlEventStore<TEventBase>
         IEventLogOffsetReader,
         IEventStoreEnumerator,
         IEventStoreSnapshot
-    where TEventBase : class, IDomainEvent
+    where TEventBase : class, IEvent
 {
     // The name grammar lives in JsonlNames: one spelling of the suffix for the store and the
     // classifier both.
@@ -431,7 +431,7 @@ public sealed class JsonlEventStore<TEventBase>
     public async ValueTask<ulong> AppendAsync(
         Guid actorId,
         ulong expectedVersion,
-        IReadOnlyList<IDomainEvent> events
+        IReadOnlyList<IEvent> events
     )
     {
         ArgumentNullException.ThrowIfNull(events);
@@ -665,13 +665,13 @@ public sealed class JsonlEventStore<TEventBase>
     /// failure is latched — one directory pass in total, then the same exception on every later call.
     /// </para>
     /// </remarks>
-    public async ValueTask<IReadOnlyList<IDomainEvent>> LoadAsync(Guid actorId)
+    public async ValueTask<IReadOnlyList<IEvent>> LoadAsync(Guid actorId)
     {
         var path = ExistingPathFor(actorId);
         if (path is null)
-            return Array.Empty<IDomainEvent>();
+            return Array.Empty<IEvent>();
 
-        var events = new List<IDomainEvent>();
+        var events = new List<IEvent>();
         await using var stream = OpenRead(path);
         var scanner = new JsonlLineScanner(stream);
 
@@ -701,7 +701,7 @@ public sealed class JsonlEventStore<TEventBase>
     /// can raise the same <see cref="InvalidOperationException"/> a misconfigured root raises everywhere
     /// else — once, latched — and an unreadable root raises <see cref="IOException"/>.
     /// </remarks>
-    public async ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId)
+    public async ValueTask<IEvent?> PeekFirstAsync(Guid actorId)
     {
         var path = ExistingPathFor(actorId);
         if (path is null)
@@ -739,7 +739,7 @@ public sealed class JsonlEventStore<TEventBase>
     }
 
     /// <inheritdoc/>
-    ValueTask<IDomainEvent?> IEventLogReader.PeekFirstAsync(Guid actorId, CancellationToken ct)
+    ValueTask<IEvent?> IEventLogReader.PeekFirstAsync(Guid actorId, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         return PeekFirstAsync(actorId);
@@ -2225,7 +2225,7 @@ public sealed class JsonlEventStore<TEventBase>
     /// neither is still refused before the file exists.
     /// </para>
     /// </summary>
-    private byte[] Encode(IReadOnlyList<IDomainEvent> events, string path)
+    private byte[] Encode(IReadOnlyList<IEvent> events, string path)
     {
         using var buffer = new MemoryStream();
         for (var i = 0; i < events.Count; i++)
@@ -2241,7 +2241,7 @@ public sealed class JsonlEventStore<TEventBase>
     /// Encode ONE event into the batch's buffer, by the route its type has: the store's base type, a
     /// binding, or nothing at all (a refusal).
     /// </summary>
-    private void EncodeEvent(IDomainEvent? domainEvent, int index, string path, MemoryStream buffer)
+    private void EncodeEvent(IEvent? domainEvent, int index, string path, MemoryStream buffer)
     {
         // The declared route. Bounded by the store's generic argument since v2026.9.0, and untouched
         // here: an event that is a TEventBase produces exactly the bytes it produced before bindings
@@ -2551,7 +2551,7 @@ public sealed class JsonlEventStore<TEventBase>
     /// custom discriminator, keep reading exactly as they do today.
     /// </para>
     /// </summary>
-    private IDomainEvent DeserializeLine(byte[] line, string path)
+    private IEvent DeserializeLine(byte[] line, string path)
     {
         var sniffed = TryReadDiscriminator(line, out var tag);
         var unboundTag = sniffed ? tag : null;

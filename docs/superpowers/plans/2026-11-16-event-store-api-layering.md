@@ -80,7 +80,7 @@ public interface IEventLogReader
 {
     ValueTask<ulong> GetVersionAsync(Guid actorId, CancellationToken ct = default);
     ValueTask<IEventCursor> OpenAsync(Guid actorId, ulong fromVersion, CancellationToken ct = default);
-    ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId, CancellationToken ct = default);
+    ValueTask<IEvent?> PeekFirstAsync(Guid actorId, CancellationToken ct = default);
 }
 
 // src/PicoActor.Abs/IEventCursor.cs
@@ -89,7 +89,7 @@ namespace PicoActor.Abs;
 public interface IEventCursor : IAsyncDisposable
 {
     ulong End { get; }                 // length at open; never changes; the cursor MUST NOT yield more
-    IDomainEvent Current { get; }      // valid only after a successful MoveNextAsync
+    IEvent Current { get; }      // valid only after a successful MoveNextAsync
     ulong CurrentVersion { get; }
     ValueTask<bool> MoveNextAsync(CancellationToken ct = default);
 }
@@ -122,7 +122,7 @@ git commit -m "feat(abs): add the cursor-based event log reader and the in-memor
 
 **Interfaces:**
 - Consumes: Task 1's reader/cursor; existing `ISnapshotableActor`, `IEventSourcedActor`, `CompleteInitializationAsync`, `DiscardDuplicateAsync`, `ResolveAfterInitialization`, the `Func<object>` rebuild factory from `_rebuildFactories`.
-- Produces: `private async ValueTask<T?> RebuildFromReaderAsync<T>(IEventLogReader reader, Guid id, Func<object> rebuildFactory) where T : IActor`; `private async ValueTask<T?> FullReplayAsync<T>(IEventLogReader reader, Guid id, Func<object> rebuildFactory) where T : IActor`; `private async ValueTask<T?> FinishRebuildAsync<T>(ActorBase actor, Guid id) where T : IActor`; `private static async ValueTask<List<IDomainEvent>> DrainAsync(IEventCursor cursor)`; `private async ValueTask<List<IDomainEvent>> DrainAllAsync(IEventLogReader reader, Guid id)`; `private ValueTask<IDomainEvent?> PeekFirstAsync(Guid id)`.
+- Produces: `private async ValueTask<T?> RebuildFromReaderAsync<T>(IEventLogReader reader, Guid id, Func<object> rebuildFactory) where T : IActor`; `private async ValueTask<T?> FullReplayAsync<T>(IEventLogReader reader, Guid id, Func<object> rebuildFactory) where T : IActor`; `private async ValueTask<T?> FinishRebuildAsync<T>(ActorBase actor, Guid id) where T : IActor`; `private static async ValueTask<List<IEvent>> DrainAsync(IEventCursor cursor)`; `private async ValueTask<List<IEvent>> DrainAllAsync(IEventLogReader reader, Guid id)`; `private ValueTask<IEvent?> PeekFirstAsync(Guid id)`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -209,7 +209,7 @@ private async ValueTask<T?> RebuildFromReaderAsync<T>(
 ```
 
 - `FullReplayAsync<T>(reader, id, rebuildFactory)`: `await using var c = await reader.OpenAsync(id, 1)`; drain; `all.Count == 0 → return default` (no factory); build + wire; `ReplayEvents(all)`; `FinishRebuildAsync`.
-- `DrainAsync(IEventCursor) → List<IDomainEvent>`: `while (await cursor.MoveNextAsync()) list.Add(cursor.Current)`.
+- `DrainAsync(IEventCursor) → List<IEvent>`: `while (await cursor.MoveNextAsync()) list.Add(cursor.Current)`.
 - `DrainAllAsync(reader, id)`: `await using var c = await reader.OpenAsync(id, 1); return await DrainAsync(c);`.
 - `FinishRebuildAsync<T>(ActorBase actor, Guid id)`: the existing tail of `GetAsync` verbatim — terminal-saga check (stop + return default), `_registry.TryAdd` with the duplicate-discard branch, `CompleteInitializationAsync`, the generic `rebuilt from events: {id} (v{es.Version})` log, `NoteReactivated`, `ResolveAfterInitialization`. **It does not touch the gate**; the gate stays owned by `GetAsync`'s `finally`.
 - `TryApplySnapshot(ISnapshotableActor snap, ActorSnapshot? snapshot, ulong streamEnd, out Exception? failure)`: `snapshot is null || snapshot.Version == 0 || snapshot.Version > streamEnd` → false; `RestoreSnapshot` throws → false with the exception; otherwise true. Extract it from `RestoreOrReplayAsync` so both paths share it — the reader path passes `cursor.End`, the fallback passes `(ulong)events.Count`.

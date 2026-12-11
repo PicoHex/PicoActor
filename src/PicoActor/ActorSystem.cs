@@ -471,7 +471,7 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
             : v == ulong.MaxValue ? ulong.MaxValue
             : v + 1UL;
 
-        List<IDomainEvent> tail;
+        List<IEvent> tail;
         ulong end;
 
         // Did the stream length come from a SCAN of the whole file (the version open) or from the tail
@@ -644,9 +644,9 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
     /// <see cref="IReadOnlyList{T}"/> (the actor contract is unchanged), so the TAIL is
     /// materialized here — the point of the cursor is that the head never becomes domain events.
     /// </summary>
-    private static async ValueTask<List<IDomainEvent>> DrainAsync(IEventCursor cursor)
+    private static async ValueTask<List<IEvent>> DrainAsync(IEventCursor cursor)
     {
-        var events = new List<IDomainEvent>();
+        var events = new List<IEvent>();
         while (await cursor.MoveNextAsync().ConfigureAwait(false))
             events.Add(cursor.Current);
         return events;
@@ -656,7 +656,7 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
     /// Drain a fresh cursor opened at version 1 — the whole stream as this store sees it, read
     /// from a SECOND open (never from the tail cursor that already reported its End).
     /// </summary>
-    private async ValueTask<List<IDomainEvent>> DrainAllAsync(IEventLogReader reader, Guid id)
+    private async ValueTask<List<IEvent>> DrainAllAsync(IEventLogReader reader, Guid id)
     {
         await using var cursor = await reader.OpenAsync(id, 1).ConfigureAwait(false);
         return await DrainAsync(cursor).ConfigureAwait(false);
@@ -667,7 +667,7 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
     /// when the store is one, else the store's own member (the fallback for stores that did not
     /// implement the read port yet).
     /// </summary>
-    private ValueTask<IDomainEvent?> PeekFirstAsync(Guid id) =>
+    private ValueTask<IEvent?> PeekFirstAsync(Guid id) =>
         _eventStore is IEventLogReader reader
             ? reader.PeekFirstAsync(id)
             : _eventStore.PeekFirstAsync(id);
@@ -727,10 +727,7 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
     /// fatal aggregate fault a full replay would hit, and the caller's cleanup path owns it.
     /// </para>
     /// </summary>
-    private async ValueTask RestoreOrReplayAsync(
-        ActorBase actor,
-        IReadOnlyList<IDomainEvent> events
-    )
+    private async ValueTask RestoreOrReplayAsync(ActorBase actor, IReadOnlyList<IEvent> events)
     {
         var es = (IEventSourcedActor)actor;
 
@@ -1194,7 +1191,7 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
     /// <inheritdoc/>
     public async ValueTask<IReadOnlyList<Guid>> FindAggregateIds(
         string firstEventType,
-        Func<IDomainEvent, bool> firstEventMatch
+        Func<IEvent, bool> firstEventMatch
     )
     {
         if (_eventStore is not IEventStoreEnumerator enumerator)
@@ -1215,7 +1212,7 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
     /// <inheritdoc/>
     public async ValueTask<IReadOnlyList<SagaResumeResult>> ResumeInterruptedSagasAsync<TSaga>(
         string firstEventType,
-        Func<IDomainEvent, bool>? firstEventMatch = null,
+        Func<IEvent, bool>? firstEventMatch = null,
         Action<Exception, Guid>? onItemError = null
     )
         where TSaga : SagaActor
@@ -1463,14 +1460,14 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
     /// for the replayed tail and nothing else. Works with any <see cref="IReadOnlyList{T}"/>
     /// because it never enumerates the head.
     /// </summary>
-    private sealed class EventTailView(IReadOnlyList<IDomainEvent> source, int from)
-        : IReadOnlyList<IDomainEvent>
+    private sealed class EventTailView(IReadOnlyList<IEvent> source, int from)
+        : IReadOnlyList<IEvent>
     {
-        public IDomainEvent this[int index] => source[from + index];
+        public IEvent this[int index] => source[from + index];
 
         public int Count => source.Count - from;
 
-        public IEnumerator<IDomainEvent> GetEnumerator()
+        public IEnumerator<IEvent> GetEnumerator()
         {
             for (var i = from; i < source.Count; i++)
                 yield return source[i];

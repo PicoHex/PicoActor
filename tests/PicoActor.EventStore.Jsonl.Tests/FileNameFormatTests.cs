@@ -266,7 +266,7 @@ public sealed class FileNameFormatTests
         // Two INDEPENDENT directories: the same id must never exist in both layouts (that is the
         // mixed-directory condition diagnosed in 1c), so each format owns its own root.
         var ids = new[] { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() };
-        var events = new IDomainEvent[]
+        var events = new IEvent[]
         {
             new SSnapshotAdded(1),
             new SSnapshotAdded(2),
@@ -326,7 +326,7 @@ public sealed class FileNameFormatTests
         using var idOnlyRoot = new TempRoot();
         using var typePrefixRoot = new TempRoot();
         var id = Guid.NewGuid();
-        IReadOnlyList<IDomainEvent> appended =
+        IReadOnlyList<IEvent> appended =
         [
             new SSnapshotAdded(1),
             new SSnapshotAdded(2),
@@ -1955,7 +1955,7 @@ public sealed class FileNameFormatTests
         JsonlEventStore<ConformanceEvent> store,
         Guid id,
         ulong expectedVersion,
-        IDomainEvent domainEvent
+        IEvent domainEvent
     ) =>
         CaptureAsync(async () =>
         {
@@ -1968,14 +1968,14 @@ public sealed class FileNameFormatTests
         && actual.OrderBy(id => id).SequenceEqual(expected.OrderBy(id => id));
 
     /// <summary>Open a cursor at <paramref name="fromVersion"/> and drain it, keeping <c>End</c>.</summary>
-    private static async Task<(ulong End, List<IDomainEvent> Events)> DrainAsync(
+    private static async Task<(ulong End, List<IEvent> Events)> DrainAsync(
         JsonlEventStore<ConformanceEvent> store,
         Guid id,
         ulong fromVersion
     )
     {
         var cursor = await store.OpenAsync(id, fromVersion);
-        var events = new List<IDomainEvent>();
+        var events = new List<IEvent>();
         while (await cursor.MoveNextAsync())
             events.Add(cursor.Current);
 
@@ -1990,12 +1990,12 @@ public sealed class FileNameFormatTests
     /// encode happens after the path is resolved and before the prefix is learned: this is that window,
     /// with no threads and no sleeping.
     /// </summary>
-    private sealed class PrefixRivalBatch(IReadOnlyList<IDomainEvent> events, Action onSecondRead)
-        : IReadOnlyList<IDomainEvent>
+    private sealed class PrefixRivalBatch(IReadOnlyList<IEvent> events, Action onSecondRead)
+        : IReadOnlyList<IEvent>
     {
         private int _fired;
 
-        public IDomainEvent this[int index]
+        public IEvent this[int index]
         {
             get
             {
@@ -2008,7 +2008,7 @@ public sealed class FileNameFormatTests
 
         public int Count => events.Count;
 
-        public IEnumerator<IDomainEvent> GetEnumerator() => events.GetEnumerator();
+        public IEnumerator<IEvent> GetEnumerator() => events.GetEnumerator();
 
         System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() =>
             GetEnumerator();

@@ -34,7 +34,7 @@ AOT 兼容的内存 Actor 框架，支持事件溯源（Event Sourcing）。轻�
 标识以及单线程消费循环。命令通过 `Send`（发后不理）或 `AskAsync`
 （请求-回复）投递。
 
-PicoActor 是**消息驱动**的：一切交互都是消息。命令（`ICommand`）是定向消息，经邮箱投递（1:1，可带响应）；领域事件（`IDomainEvent`）是广播消息，经 PicoMediator 发布（1:N，无响应）。事件也是消息——跨聚合协作只有一种模式：事件 → 订阅者 → 翻译命令 → 邮箱。除此之外没有其他与 actor 交互的方式。
+PicoActor 是**消息驱动**的：一切交互都是消息。命令（`ICommand`）是定向消息，经邮箱投递（1:1，可带响应）；领域事件（`IEvent`）是广播消息，经 PicoMediator 发布（1:N，无响应）。事件也是消息——跨聚合协作只有一种模式：事件 → 订阅者 → 翻译命令 → 邮箱。除此之外没有其他与 actor 交互的方式。
 
 事件溯源 Actor 遵循 **先持久化再变更（Persist-then-Mutate）**：
 `OnMessageAsync → RaiseEvent → 持久化到 IEventStore → Mutate 状态`。
@@ -102,7 +102,7 @@ var rebuilt = await system.GetAsync<Counter>(counter.Id);
 | `IActor` | 基础接口——提供 `Id`（UUID v7） |
 | `IActorSystem` | 运行时契约——Register、CreateAsync、FindAggregateIds、GetAsync、Send、AskAsync、StopAsync、RequestStop、StopAllAsync、ExecuteSaga、ResumeInterruptedSagasAsync |
 | `ICommand` | 命令标记接口 |
-| `IDomainEvent` | 领域事件标记接口 |
+| `IEvent` | 领域事件标记接口 |
 | `IEventSourcedActor` | 可选接口——Version、ReplayEvents、CommitEvents |
 | `IEventStore` | 持久化契约——AppendAsync（乐观并发）、LoadAsync、PeekFirstAsync |
 | `Actor` | 抽象基类——邮箱、消费循环、SignalReady、StopAsync |
@@ -166,7 +166,7 @@ public sealed class Counter : EventSourcedActor
         return default;
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         switch (@event)
         {
@@ -293,7 +293,7 @@ using PicoActor.EventStore.Jsonl;
 // append throws.
 [PicoDerivedType(typeof(CounterCreated), "counter-created")]
 [PicoDerivedType(typeof(CounterIncremented), "counter-incremented")]
-public abstract record CounterEvent : IDomainEvent;
+public abstract record CounterEvent : IEvent;
 
 public sealed record CounterCreated(int Initial) : CounterEvent;
 
@@ -374,7 +374,7 @@ var system = new ActorSystem(new ActorSystemOptions { EventStore = store });
 
 #### Framework events (event type bindings)（框架事件：事件类型绑定）
 
-`SagaCompleted`/`SagaFailed` 是 `sealed`，派生自 `IDomainEvent` 而不是你的 `TEventBase`，因此 saga 流里躺着一个
+`SagaCompleted`/`SagaFailed` 是 `sealed`，派生自 `IEvent` 而不是你的 `TEventBase`，因此 saga 流里躺着一个
 你的序列化器从未见过的类型。`JsonlEventStoreOptions.EventTypeBindings` 把框架事件路由进同一个 store——框架
 预注册 `SagaCompleted → PicoActorSagaCompleted` 与 `SagaFailed → PicoActorSagaFailed`（`TryAdd`，所以你自己
 的 `Add<T>(tag)` 优先；`FrameworkDefaultCount` 是实际应用了几个默认绑定，`0…2`，`RegisteredCount` 是总数）。
@@ -399,7 +399,7 @@ var system = new ActorSystem(new ActorSystemOptions { EventStore = store });
 - **注册规则。** 绑定挂在 options 实例上——在构造 store **之前**调用
   `options.EventTypeBindings.Add<T>(tag)`：构造函数会**冻结并拷贝**这张表，之后的 `Add` 会抛异常，而不是被
   静默忽略。一个类型只有一个 tag，一个 tag 只命名一个类型（同一对重复调用是 no-op，但仅限**冻结前**；
-  tag 非空且不含引号、反斜杠或控制字符）。会把框架事件一并覆盖的基类（例如 `IDomainEvent` 本身）在构造
+  tag 非空且不含引号、反斜杠或控制字符）。会把框架事件一并覆盖的基类（例如 `IEvent` 本身）在构造
   时被拒绝——否则它们既是普通事件又是 bound 事件；可赋值给 `TEventBase` 的 bound 类型同样被拒绝。`with`
   复制的是**引用**：副本与原件共用同一张表（含冻结状态），因此副本上的 `Add` 会抛，且消息点名「另一个」
   store——要独立的一张表请用 `new JsonlEventStoreOptions()`。
@@ -466,7 +466,7 @@ public sealed class OrderSaga : SagaActor
         return null;
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         switch (@event)
         {
@@ -591,19 +591,19 @@ container.AddPicoActor(cfg);
 public sealed class PostgresEventStore : IEventStore
 {
     public ValueTask<ulong> AppendAsync(Guid actorId, ulong expectedVersion,
-        IReadOnlyList<IDomainEvent> events) { /* 带并发检查的 INSERT */ }
+        IReadOnlyList<IEvent> events) { /* 带并发检查的 INSERT */ }
 
-    public ValueTask<IReadOnlyList<IDomainEvent>> LoadAsync(Guid actorId)
+    public ValueTask<IReadOnlyList<IEvent>> LoadAsync(Guid actorId)
     { /* 按版本排序的 SELECT */ }
 
-    public ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId)
+    public ValueTask<IEvent?> PeekFirstAsync(Guid actorId)
     { /* 查询首个事件（恢复枚举） */ }
 }
 ```
 
 ### 事件流出(PicoMediator)
 
-`IDomainEvent : IEvent`——领域事件是 PicoMediator 一等公民通知。persist+mutate 之后,框架以**上下文信封**形式经 `IDomainEventPublisher` 钩子发布;replay(恢复)不重复发布。
+`IEvent : IEvent`——领域事件是 PicoMediator 一等公民通知。persist+mutate 之后,框架以**上下文信封**形式经 `IDomainEventPublisher` 钩子发布;replay(恢复)不重复发布。
 
 `MediatorDomainEventPublisher` 是开箱即用适配器:将每个事件包装为 `DomainEventEnvelope(actorId, version, event)` 后逐事件 `Publish<DomainEventEnvelope>`(编译期泛型,AOT 安全),逐事件隔离——单个订阅者失败不影响后续事件。
 
@@ -690,7 +690,7 @@ var system = (IActorSystem)scope.GetService(typeof(IActorSystem));
 
 | 包 | 目标框架 | 描述 |
 |---------|--------|-------------|
-| [PicoActor.Abs](https://www.nuget.org/packages/PicoActor.Abs) | `net11.0` | 核心抽象：`IActor`、`IActorSystem`、`ICommand`、`IDomainEvent`、`IEventStore`、`Actor`、`EventSourcedActor`、`SagaActor`——另含订阅类型（`IDomainEventSubscriber<TEvent>`、`DomainEventEnvelope`、`ICommandSender`）与内嵌 `PicoActor.Gen` 分析器（declare-and-subscribe） |
+| [PicoActor.Abs](https://www.nuget.org/packages/PicoActor.Abs) | `net11.0` | 核心抽象：`IActor`、`IActorSystem`、`ICommand`、`IEvent`、`IEventStore`、`Actor`、`EventSourcedActor`、`SagaActor`——另含订阅类型（`IDomainEventSubscriber<TEvent>`、`DomainEventEnvelope`、`ICommandSender`）与内嵌 `PicoActor.Gen` 分析器（declare-and-subscribe） |
 | [PicoActor](https://www.nuget.org/packages/PicoActor) | `net11.0` | 运行时：`ActorSystem`、`MediatorDomainEventPublisher`（信封事件流出）、PicoDI 集成（`AddPicoActor` 自动接线 IMediator + ICommandSender） |
 | [PicoActor.EventStore.InMemory](https://www.nuget.org/packages/PicoActor.EventStore.InMemory) | `net11.0` | 内存存储（`InMemoryEventStore`，v2026.9 从 `PicoActor` 移出）+ `AddPicoActorInMemoryStore()` |
 | [PicoActor.EventStore.Jsonl](https://www.nuget.org/packages/PicoActor.EventStore.Jsonl) | `net11.0` | 持久化 JSONL 事件存储：只追加、乐观并发、经 `IEventLogReader` 的仅尾部重建、原子快照 sidecar、AOT 安全（PicoJetson）——另含内嵌 `PICOSTORE001` 注册分析器 |

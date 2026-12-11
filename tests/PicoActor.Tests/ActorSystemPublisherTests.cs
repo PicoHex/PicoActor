@@ -1,17 +1,13 @@
 namespace PicoActor.Tests;
 
-internal sealed record PublishRecord(
-    Guid ActorId,
-    ulong Version,
-    IReadOnlyList<IDomainEvent> Events
-);
+internal sealed record PublishRecord(Guid ActorId, ulong Version, IReadOnlyList<IEvent> Events);
 
 internal sealed class RecordingPublisher : IDomainEventPublisher
 {
     public List<PublishRecord> Published { get; } = [];
     public bool ThrowOnPublish { get; set; }
 
-    public ValueTask PublishAsync(Guid actorId, ulong version, IReadOnlyList<IDomainEvent> events)
+    public ValueTask PublishAsync(Guid actorId, ulong version, IReadOnlyList<IEvent> events)
     {
         if (ThrowOnPublish)
             throw new InvalidOperationException("publisher failure");

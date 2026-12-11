@@ -8,7 +8,7 @@ namespace PicoActor.EventStore.Gen.Tests;
 
 /// <summary>
 /// Drives the REAL analyzer over an in-process compilation. The predicate it has to implement is
-/// "this IDomainEvent is listed by a [PicoDerivedType] on one of its bases"; the two shapes around it
+/// "this IEvent is listed by a [PicoDerivedType] on one of its bases"; the two shapes around it
 /// are the compile-clean, first-append-fatal ones that no other test in this repo can catch, because
 /// they only fail on the first write.
 /// </summary>
@@ -20,13 +20,14 @@ public sealed class AnalyzerTests
     public async Task Analyzer_FlagsUnregisteredEvent(CancellationToken cancellationToken = default)
     {
         _ = cancellationToken;
-        // A concrete IDomainEvent with no registration anywhere: PicoJetson generates no serializer
+        // A concrete IEvent with no registration anywhere: PicoJetson generates no serializer
         // for it, so this only explodes on the first append.
         const string source = """
             using PicoActor.Abs;
+            using PicoMediator.Abs;
             using PicoSerDe.Core;
 
-            public sealed record OrphanEvent(int Delta) : IDomainEvent;
+            public sealed record OrphanEvent(int Delta) : IEvent;
             """;
 
         var diagnostics = await GetStoreDiagnosticsAsync(source);
@@ -46,10 +47,11 @@ public sealed class AnalyzerTests
         // A false positive here would make the diagnostic useless in every real project.
         const string source = """
             using PicoActor.Abs;
+            using PicoMediator.Abs;
             using PicoSerDe.Core;
 
             [PicoDerivedType(typeof(RegisteredDerived), "reg-derived")]
-            public abstract record RegisteredBase : IDomainEvent;
+            public abstract record RegisteredBase : IEvent;
 
             public sealed record RegisteredDerived(int Delta) : RegisteredBase;
             """;
@@ -69,9 +71,10 @@ public sealed class AnalyzerTests
         // the store still has no discriminator to write the line with.
         const string source = """
             using PicoActor.Abs;
+            using PicoMediator.Abs;
             using PicoSerDe.Core;
 
-            public abstract record SerializableBase : IDomainEvent;
+            public abstract record SerializableBase : IEvent;
 
             [PicoSerializable]
             public sealed record SerializableOnlyDerived(int Delta) : SerializableBase;

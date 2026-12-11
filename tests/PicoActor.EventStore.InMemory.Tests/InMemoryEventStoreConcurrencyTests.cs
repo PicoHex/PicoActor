@@ -1,7 +1,7 @@
 namespace PicoActor.EventStore.InMemory.Tests;
 
 /// <summary>Test event — file-level so the Mediator generator can reference it.</summary>
-public sealed record ProbeCreated(int Seq) : IDomainEvent;
+public sealed record ProbeCreated(int Seq) : IEvent;
 
 /// <summary>
 /// InMemoryEventStore thread-safety: ListAggregateIdsAsync reads stream state while

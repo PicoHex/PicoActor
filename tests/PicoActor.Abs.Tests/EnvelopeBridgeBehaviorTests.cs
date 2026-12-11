@@ -46,12 +46,7 @@ public sealed class EnvelopeBridgeBehaviorTests
         ];
 
     /// <summary>One publish: the transport envelope reaches every registered bridge.</summary>
-    private static async Task PublishAsync(
-        ISvcScope scope,
-        Guid actorId,
-        ulong version,
-        IDomainEvent e
-    )
+    private static async Task PublishAsync(ISvcScope scope, Guid actorId, ulong version, IEvent e)
     {
         var envelope = new DomainEventEnvelope(actorId, version, e);
         foreach (var bridge in Bridges(scope))

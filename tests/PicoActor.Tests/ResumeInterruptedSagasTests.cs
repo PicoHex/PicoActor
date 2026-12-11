@@ -15,17 +15,17 @@ internal sealed class ThrowingLoadStore : IEventStore, IEventStoreEnumerator
     public async ValueTask<ulong> AppendAsync(
         Guid actorId,
         ulong expectedVersion,
-        IReadOnlyList<IDomainEvent> events
+        IReadOnlyList<IEvent> events
     ) => await _inner.AppendAsync(actorId, expectedVersion, events);
 
-    public async ValueTask<IReadOnlyList<IDomainEvent>> LoadAsync(Guid actorId)
+    public async ValueTask<IReadOnlyList<IEvent>> LoadAsync(Guid actorId)
     {
         if (actorId == _throwingId)
             throw new IOException("store down");
         return await _inner.LoadAsync(actorId);
     }
 
-    public async ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId)
+    public async ValueTask<IEvent?> PeekFirstAsync(Guid actorId)
     {
         if (actorId == _throwingId)
             throw new IOException("store down");
@@ -245,9 +245,9 @@ public sealed class ResumeInterruptedSagasTests
 /// <summary>Saga that keeps waiting for external commands after resume (Running classification verification).</summary>
 internal sealed record RunningStartCmd(string Name) : ICommand;
 
-internal sealed record RunningStep1Started(string Name) : IDomainEvent;
+internal sealed record RunningStep1Started(string Name) : IEvent;
 
-internal sealed record RunningStep2Done : IDomainEvent;
+internal sealed record RunningStep2Done : IEvent;
 
 internal sealed record RunningCompleteCmd : ICommand;
 
@@ -286,7 +286,7 @@ internal sealed class RunningSaga : SagaActor
         await Task.CompletedTask;
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         switch (@event)
         {
@@ -302,7 +302,7 @@ internal sealed class RunningSaga : SagaActor
 }
 
 /// <summary>Saga whose ResumeAsync throws a business exception — recovery API Failed classification verification.</summary>
-internal sealed record ResumeBoomStep1 : IDomainEvent;
+internal sealed record ResumeBoomStep1 : IEvent;
 
 internal sealed class ResumeBoomSaga : SagaActor
 {
@@ -315,5 +315,5 @@ internal sealed class ResumeBoomSaga : SagaActor
         throw new InvalidOperationException("resume boom");
     }
 
-    protected override void Mutate(IDomainEvent @event) { }
+    protected override void Mutate(IEvent @event) { }
 }

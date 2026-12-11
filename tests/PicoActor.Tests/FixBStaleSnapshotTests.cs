@@ -19,9 +19,9 @@ internal sealed record FixBStaleBlock(
     TaskCompletionSource<bool> Release
 ) : ICommand;
 
-internal sealed record FixBStaleStarted : IDomainEvent;
+internal sealed record FixBStaleStarted : IEvent;
 
-internal sealed record FixBStaleResumedStep : IDomainEvent;
+internal sealed record FixBStaleResumedStep : IEvent;
 
 /// <summary>
 /// Saga used by the stale-snapshot scenario: it can be started (one business event, so the
@@ -67,7 +67,7 @@ internal sealed class FixBStaleSaga : SagaActor
         return default;
     }
 
-    protected override void Mutate(IDomainEvent @event) { }
+    protected override void Mutate(IEvent @event) { }
 }
 
 /// <summary>
@@ -94,7 +94,7 @@ internal sealed class FixBStaleSnapshotStore : IEventStore
     /// <summary>Release the parked read; it then observes the stream's CURRENT contents.</summary>
     public void ReleaseFirstLoad() => _releaseFirstLoad.TrySetResult(true);
 
-    public async ValueTask<IReadOnlyList<IDomainEvent>> LoadAsync(Guid actorId)
+    public async ValueTask<IReadOnlyList<IEvent>> LoadAsync(Guid actorId)
     {
         if (Interlocked.Increment(ref _loads) > 1)
             return await _inner.LoadAsync(actorId).ConfigureAwait(false);
@@ -109,10 +109,10 @@ internal sealed class FixBStaleSnapshotStore : IEventStore
     public ValueTask<ulong> AppendAsync(
         Guid actorId,
         ulong expectedVersion,
-        IReadOnlyList<IDomainEvent> events
+        IReadOnlyList<IEvent> events
     ) => _inner.AppendAsync(actorId, expectedVersion, events);
 
-    public ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId) => _inner.PeekFirstAsync(actorId);
+    public ValueTask<IEvent?> PeekFirstAsync(Guid actorId) => _inner.PeekFirstAsync(actorId);
 }
 
 public sealed class FixBStaleSnapshotTests

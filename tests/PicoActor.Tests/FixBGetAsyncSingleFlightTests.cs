@@ -11,7 +11,7 @@ namespace PicoActor.Tests;
 /// </summary>
 internal sealed class FixBSingleFlightStore : IEventStore
 {
-    private readonly IReadOnlyList<IDomainEvent> _stream;
+    private readonly IReadOnlyList<IEvent> _stream;
     private readonly TaskCompletionSource<bool> _loadEntered = new(
         TaskCreationOptions.RunContinuationsAsynchronously
     );
@@ -21,7 +21,7 @@ internal sealed class FixBSingleFlightStore : IEventStore
 
     private int _loadCount;
 
-    public FixBSingleFlightStore(IReadOnlyList<IDomainEvent> stream) => _stream = stream;
+    public FixBSingleFlightStore(IReadOnlyList<IEvent> stream) => _stream = stream;
 
     public Task LoadEntered => _loadEntered.Task;
 
@@ -29,7 +29,7 @@ internal sealed class FixBSingleFlightStore : IEventStore
 
     public void Release() => _release.TrySetResult(true);
 
-    public async ValueTask<IReadOnlyList<IDomainEvent>> LoadAsync(Guid actorId)
+    public async ValueTask<IReadOnlyList<IEvent>> LoadAsync(Guid actorId)
     {
         Interlocked.Increment(ref _loadCount);
         _loadEntered.TrySetResult(true);
@@ -40,10 +40,10 @@ internal sealed class FixBSingleFlightStore : IEventStore
     public ValueTask<ulong> AppendAsync(
         Guid actorId,
         ulong expectedVersion,
-        IReadOnlyList<IDomainEvent> events
+        IReadOnlyList<IEvent> events
     ) => new(expectedVersion + (ulong)events.Count);
 
-    public ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId) =>
+    public ValueTask<IEvent?> PeekFirstAsync(Guid actorId) =>
         new(_stream.Count > 0 ? _stream[0] : null);
 }
 
@@ -79,7 +79,7 @@ internal sealed class FixBBlockingReadyActor : EventSourcedActor
     protected override ValueTask<object?> OnMessageAsync(ICommand command) =>
         command is FixBGetValue ? new ValueTask<object?>(42) : default;
 
-    protected override void Mutate(IDomainEvent @event) { }
+    protected override void Mutate(IEvent @event) { }
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -125,7 +125,7 @@ internal sealed class FixBResumingSaga : SagaActor
         MarkComplete("resumed");
     }
 
-    protected override void Mutate(IDomainEvent @event) { }
+    protected override void Mutate(IEvent @event) { }
 }
 
 /// <summary>
@@ -135,7 +135,7 @@ internal sealed class FixBResumingSaga : SagaActor
 /// </summary>
 internal sealed class FixBSagaRaceStore : IEventStore
 {
-    private readonly List<IDomainEvent> _stream = [];
+    private readonly List<IEvent> _stream = [];
     private readonly Lock _sync = new();
     private readonly TaskCompletionSource<bool> _loadEntered = new(
         TaskCreationOptions.RunContinuationsAsynchronously
@@ -146,13 +146,13 @@ internal sealed class FixBSagaRaceStore : IEventStore
 
     private int _loadCount;
 
-    public FixBSagaRaceStore(IDomainEvent first) => _stream.Add(first);
+    public FixBSagaRaceStore(IEvent first) => _stream.Add(first);
 
     public Task LoadEntered => _loadEntered.Task;
 
     public void Release() => _release.TrySetResult(true);
 
-    public async ValueTask<IReadOnlyList<IDomainEvent>> LoadAsync(Guid actorId)
+    public async ValueTask<IReadOnlyList<IEvent>> LoadAsync(Guid actorId)
     {
         if (Interlocked.Increment(ref _loadCount) <= 2)
         {
@@ -167,7 +167,7 @@ internal sealed class FixBSagaRaceStore : IEventStore
     public ValueTask<ulong> AppendAsync(
         Guid actorId,
         ulong expectedVersion,
-        IReadOnlyList<IDomainEvent> events
+        IReadOnlyList<IEvent> events
     )
     {
         lock (_sync)
@@ -180,10 +180,10 @@ internal sealed class FixBSagaRaceStore : IEventStore
         }
     }
 
-    public ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId)
+    public ValueTask<IEvent?> PeekFirstAsync(Guid actorId)
     {
         lock (_sync)
-            return new ValueTask<IDomainEvent?>(_stream.Count > 0 ? _stream[0] : null);
+            return new ValueTask<IEvent?>(_stream.Count > 0 ? _stream[0] : null);
     }
 }
 
@@ -200,7 +200,7 @@ public sealed class FixBGetAsyncSingleFlightTests
         CancellationToken cancellationToken = default
     )
     {
-        var store = new FixBSingleFlightStore(new IDomainEvent[] { new FixBCreated(3) });
+        var store = new FixBSingleFlightStore(new IEvent[] { new FixBCreated(3) });
         var system = new ActorSystem(new ActorSystemOptions { EventStore = store });
 
         var builds = 0;
@@ -250,7 +250,7 @@ public sealed class FixBGetAsyncSingleFlightTests
         CancellationToken cancellationToken = default
     )
     {
-        var store = new FixBSingleFlightStore(new IDomainEvent[] { new FixBCreated(0) });
+        var store = new FixBSingleFlightStore(new IEvent[] { new FixBCreated(0) });
         var system = new ActorSystem(new ActorSystemOptions { EventStore = store });
 
         var initEntered = new TaskCompletionSource<bool>(
@@ -294,7 +294,7 @@ public sealed class FixBGetAsyncSingleFlightTests
         CancellationToken cancellationToken = default
     )
     {
-        var store = new FixBSingleFlightStore(new IDomainEvent[] { new FixBCreated(0) });
+        var store = new FixBSingleFlightStore(new IEvent[] { new FixBCreated(0) });
         var system = new ActorSystem(new ActorSystemOptions { EventStore = store });
 
         var initEntered = new TaskCompletionSource<bool>(

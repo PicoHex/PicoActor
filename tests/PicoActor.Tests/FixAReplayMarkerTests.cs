@@ -10,9 +10,9 @@ namespace PicoActor.Tests;
 
 internal sealed record FixASeedCreate : ICommand;
 
-internal sealed record FixASeeded(int Value) : IDomainEvent;
+internal sealed record FixASeeded(int Value) : IEvent;
 
-internal sealed record FixAResumed : IDomainEvent;
+internal sealed record FixAResumed : IEvent;
 
 /// <summary>Saga that raises a construction-time seed event (born with state).</summary>
 internal sealed class FixASeededSaga : SagaActor
@@ -40,7 +40,7 @@ internal sealed class FixASeededSaga : SagaActor
         return default;
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         if (@event is FixAResumed)
             _resumed = true;
@@ -62,7 +62,7 @@ internal sealed class FixATerminalOnInitSaga : SagaActor
 
     protected override ValueTask ResumeAsync() => default;
 
-    protected override void Mutate(IDomainEvent @event) { }
+    protected override void Mutate(IEvent @event) { }
 }
 
 /// <summary>
@@ -123,12 +123,12 @@ internal sealed class FixARecordingSystem : IActorSystem
 
     public ValueTask<IReadOnlyList<Guid>> FindAggregateIds(
         string firstEventType,
-        Func<IDomainEvent, bool> firstEventMatch
+        Func<IEvent, bool> firstEventMatch
     ) => throw new NotSupportedException();
 
     public ValueTask<IReadOnlyList<SagaResumeResult>> ResumeInterruptedSagasAsync<TSaga>(
         string firstEventType,
-        Func<IDomainEvent, bool>? firstEventMatch = null,
+        Func<IEvent, bool>? firstEventMatch = null,
         Action<Exception, Guid>? onItemError = null
     )
         where TSaga : SagaActor => throw new NotSupportedException();

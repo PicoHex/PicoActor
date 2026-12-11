@@ -43,10 +43,7 @@ public abstract class EventLogReaderConformanceBase
     private static async Task<Guid> SeedAsync(IEventStore store, int count)
     {
         var id = Guid.NewGuid();
-        var events = Enumerable
-            .Range(1, count)
-            .Select(i => (IDomainEvent)new SSnapshotAdded(i))
-            .ToList();
+        var events = Enumerable.Range(1, count).Select(i => (IEvent)new SSnapshotAdded(i)).ToList();
         await store.AppendAsync(id, 0, events);
         return id;
     }

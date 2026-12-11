@@ -19,7 +19,7 @@ internal sealed class HandRolledEsActor : Actor, IEventSourcedActor
 
     public void CommitEvents() { }
 
-    public void ReplayEvents(IReadOnlyList<IDomainEvent> events) => Version = (ulong)events.Count;
+    public void ReplayEvents(IReadOnlyList<IEvent> events) => Version = (ulong)events.Count;
 
     protected override ValueTask<object?> OnMessageAsync(ICommand command) => default;
 }

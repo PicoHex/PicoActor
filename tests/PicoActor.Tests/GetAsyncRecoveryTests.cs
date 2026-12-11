@@ -1,7 +1,7 @@
 namespace PicoActor.Tests;
 
 /// <summary>Actor whose Mutate throws — verifies resource cleanup on the GetAsync replay-failure path.</summary>
-internal sealed record PoisonEvent : IDomainEvent;
+internal sealed record PoisonEvent : IEvent;
 
 internal sealed class PoisonReplayActor : EventSourcedActor
 {
@@ -9,7 +9,7 @@ internal sealed class PoisonReplayActor : EventSourcedActor
 
     protected override ValueTask<object?> OnMessageAsync(ICommand command) => default;
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         if (@event is PoisonEvent)
             throw new InvalidOperationException("poisoned replay");
@@ -19,25 +19,25 @@ internal sealed class PoisonReplayActor : EventSourcedActor
 /// <summary>Store whose append throws — verifies a saga stays retryable (non-terminal) when recovery fails.</summary>
 internal sealed class FailAppendStore : IEventStore
 {
-    private readonly IReadOnlyList<IDomainEvent> _existing;
+    private readonly IReadOnlyList<IEvent> _existing;
 
     public int AppendAttempts;
 
-    public FailAppendStore(IReadOnlyList<IDomainEvent> existing) => _existing = existing;
+    public FailAppendStore(IReadOnlyList<IEvent> existing) => _existing = existing;
 
     public ValueTask<ulong> AppendAsync(
         Guid actorId,
         ulong expectedVersion,
-        IReadOnlyList<IDomainEvent> events
+        IReadOnlyList<IEvent> events
     )
     {
         Interlocked.Increment(ref AppendAttempts);
         throw new IOException("store down");
     }
 
-    public ValueTask<IReadOnlyList<IDomainEvent>> LoadAsync(Guid actorId) => new(_existing);
+    public ValueTask<IReadOnlyList<IEvent>> LoadAsync(Guid actorId) => new(_existing);
 
-    public ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId) =>
+    public ValueTask<IEvent?> PeekFirstAsync(Guid actorId) =>
         new(_existing.Count > 0 ? _existing[0] : null);
 }
 
@@ -70,7 +70,7 @@ public sealed class GetAsyncRecoveryTests
     public async Task GetAsync_ResumeStoreFailure_PropagatesOriginal_NotTerminal()
     {
         var sagaId = Guid.CreateVersion7();
-        var store = new FailAppendStore(new IDomainEvent[] { new SagaStep1Started("partial") });
+        var store = new FailAppendStore(new IEvent[] { new SagaStep1Started("partial") });
         var system = new ActorSystem(new ActorSystemOptions { EventStore = store });
         system.Register<TestSaga>(_ => new TestSaga(), () => new TestSaga());
 

@@ -11,9 +11,9 @@ internal sealed record MutateBoomCreate : ICommand;
 
 internal sealed record MutateBoomTrigger : ICommand;
 
-internal sealed record MutateBoomHealthy : IDomainEvent;
+internal sealed record MutateBoomHealthy : IEvent;
 
-internal sealed record MutateBoomPoison : IDomainEvent;
+internal sealed record MutateBoomPoison : IEvent;
 
 internal sealed class MutateBoomActor : EventSourcedActor
 {
@@ -33,7 +33,7 @@ internal sealed class MutateBoomActor : EventSourcedActor
         return default;
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         if (@event is MutateBoomPoison)
             throw new InvalidOperationException("mutate boom");

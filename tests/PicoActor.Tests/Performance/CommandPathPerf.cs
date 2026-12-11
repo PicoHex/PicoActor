@@ -141,7 +141,7 @@ internal sealed record ProbeIncrement : ICommand;
 
 internal sealed record ProbeRead : ICommand;
 
-internal sealed record ProbeEvent(int Delta) : IDomainEvent;
+internal sealed record ProbeEvent(int Delta) : IEvent;
 
 /// <summary>A loop that does nothing but account for its commands: the mailbox's own cost.</summary>
 internal sealed class ProbeActor : Actor

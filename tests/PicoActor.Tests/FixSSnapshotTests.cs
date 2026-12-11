@@ -67,7 +67,7 @@ internal sealed class SSnapshotCounter : EventSourcedActor
         }
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         MutateCalls++;
         ReplayingDuringMutate.Add(IsReplaying);
@@ -166,7 +166,7 @@ internal abstract class SnapshotProbeCounter : EventSourcedActor
         }
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         MutateCalls++;
         if (@event is SSnapshotAdded added)
@@ -247,13 +247,12 @@ internal sealed class SnapshotTokenRecordingStore : IEventStore, IEventStoreSnap
     public ValueTask<ulong> AppendAsync(
         Guid actorId,
         ulong expectedVersion,
-        IReadOnlyList<IDomainEvent> events
+        IReadOnlyList<IEvent> events
     ) => _inner.AppendAsync(actorId, expectedVersion, events);
 
-    public ValueTask<IReadOnlyList<IDomainEvent>> LoadAsync(Guid actorId) =>
-        _inner.LoadAsync(actorId);
+    public ValueTask<IReadOnlyList<IEvent>> LoadAsync(Guid actorId) => _inner.LoadAsync(actorId);
 
-    public ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId) => _inner.PeekFirstAsync(actorId);
+    public ValueTask<IEvent?> PeekFirstAsync(Guid actorId) => _inner.PeekFirstAsync(actorId);
 
     public ValueTask<ActorSnapshot?> LoadSnapshotAsync(
         Guid actorId,

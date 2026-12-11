@@ -43,8 +43,8 @@ Documented, not testable in-repo: an older binary reading a new envelope (spec Â
 internal sealed record SchemaCreate(int Start) : ICommand;
 internal sealed record SchemaAdd(int Delta) : ICommand;
 internal sealed record SchemaGet : ICommand;
-internal sealed record SchemaValueSet(int Value) : IDomainEvent;
-internal sealed record SchemaValueAdded(int Delta) : IDomainEvent;
+internal sealed record SchemaValueSet(int Value) : IEvent;
+internal sealed record SchemaValueAdded(int Delta) : IEvent;
 
 internal sealed class SchemaCounter : EventSourcedActor
 {
@@ -72,7 +72,7 @@ internal sealed class SchemaCounter : EventSourcedActor
         }
     }
 
-    protected override void Mutate(IDomainEvent e)
+    protected override void Mutate(IEvent e)
     {
         MutateCalls++;
         if (e is SchemaValueSet s) _value = s.Value;

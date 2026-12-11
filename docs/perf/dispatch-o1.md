@@ -217,7 +217,7 @@ behaviour change in the lane, and it is answered here in the three parts the req
 **No.** Verified by reading, not by assuming:
 
 * No test anywhere declared a base/derived **event** pair. `grep -rn "record .*: *[A-Za-z]*Event"` over
-  `src/ tests/ samples/` finds only event types deriving from `IDomainEvent` itself.
+  `src/ tests/ samples/` finds only event types deriving from `IEvent` itself.
 * The only machine-readable statement of the old rule was the XML doc of
   `EnvelopeSubscriberBridge<TEvent>` ("an envelope whose `Event` is not `TEvent` is silently
   ignored"), and no test enforced it for the derived case.

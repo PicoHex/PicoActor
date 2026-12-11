@@ -62,7 +62,7 @@ public interface IEventLogReader
     /// yields no such event. Same meaning as <see cref="IEventStore.PeekFirstAsync"/>, exposed
     /// here so recovery enumeration that already holds a reader never has to call the write port.
     /// </summary>
-    ValueTask<IDomainEvent?> PeekFirstAsync(Guid actorId, CancellationToken ct = default);
+    ValueTask<IEvent?> PeekFirstAsync(Guid actorId, CancellationToken ct = default);
 }
 
 /// <summary>

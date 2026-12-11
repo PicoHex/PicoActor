@@ -501,9 +501,9 @@ public sealed class StorePathPerf
     // ════════════════════════════════════════════════════════════════════════════════════════════
 
     /// <summary>One batch of <paramref name="count"/> events: one encode, one write, one flush.</summary>
-    private static IDomainEvent[] Seed(int count)
+    private static IEvent[] Seed(int count)
     {
-        var events = new IDomainEvent[count];
+        var events = new IEvent[count];
         for (var i = 0; i < count; i++)
             events[i] = new SSnapshotAdded(i);
 

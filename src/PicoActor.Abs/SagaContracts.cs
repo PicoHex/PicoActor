@@ -13,7 +13,7 @@ namespace PicoActor.Abs;
 /// payloads in a business event of your own base.
 /// </para>
 /// </summary>
-public sealed record SagaCompleted(object? Result) : IDomainEvent;
+public sealed record SagaCompleted(object? Result) : IEvent;
 
 /// <summary>
 /// Framework-generated saga failure event. Triggered by an unhandled business
@@ -25,7 +25,7 @@ public sealed record SagaCompleted(object? Result) : IDomainEvent;
 /// sensitive data. Scrub at the raise site if the message is not safe to retain.
 /// </para>
 /// </summary>
-public sealed record SagaFailed(string Reason) : IDomainEvent;
+public sealed record SagaFailed(string Reason) : IEvent;
 
 /// <summary>Result of ExecuteSaga: saga id + final result.</summary>
 public sealed record SagaExecution<TResult>(Guid Id, TResult Result);

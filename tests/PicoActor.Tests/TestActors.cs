@@ -10,9 +10,9 @@ internal sealed record Increment(int Delta) : ICommand;
 
 internal sealed record GetValue : ICommand;
 
-internal sealed record CounterCreated(int InitialValue) : IDomainEvent;
+internal sealed record CounterCreated(int InitialValue) : IEvent;
 
-internal sealed record CounterIncremented(int Delta) : IDomainEvent;
+internal sealed record CounterIncremented(int Delta) : IEvent;
 
 internal sealed class Counter : EventSourcedActor
 {
@@ -40,7 +40,7 @@ internal sealed class Counter : EventSourcedActor
         }
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         switch (@event)
         {
@@ -122,9 +122,9 @@ internal sealed record StartSaga(string Name) : ICommand;
 
 internal sealed record GetSagaStep : ICommand;
 
-internal sealed record SagaStep1Started(string Name) : IDomainEvent;
+internal sealed record SagaStep1Started(string Name) : IEvent;
 
-internal sealed record SagaStep2Done : IDomainEvent;
+internal sealed record SagaStep2Done : IEvent;
 
 internal sealed class TestSaga : SagaActor
 {
@@ -161,7 +161,7 @@ internal sealed class TestSaga : SagaActor
         await OnMessageAsync(new StartSaga(_name));
     }
 
-    protected override void Mutate(IDomainEvent @event)
+    protected override void Mutate(IEvent @event)
     {
         switch (@event)
         {

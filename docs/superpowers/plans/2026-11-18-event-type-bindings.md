@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:subagent-driven-development (recommended) or executing-plans. Steps use checkbox syntax.
 
-**Goal:** Let `JsonlEventStore<TEventBase>` write and read the framework's own `SagaCompleted`/`SagaFailed` (sealed, `IDomainEvent`, not deriving from `TEventBase`) through an explicit, pre-seeded binding table, without changing the wire format.
+**Goal:** Let `JsonlEventStore<TEventBase>` write and read the framework's own `SagaCompleted`/`SagaFailed` (sealed, `IEvent`, not deriving from `TEventBase`) through an explicit, pre-seeded binding table, without changing the wire format.
 
 **Architecture:** `EventTypeBindings` (on the options) maps a bound event type to a wire tag; the store freezes it at construction, seeds two framework defaults with TryAdd semantics, and gains a byte-exact discriminator splice on the write path and a fallback-preserving discriminator sniff on the read path. The framework's serializers are generated **inside this package** by a `[GenerateSerializer]` marker class, because PicoJetson's generator is call-site driven and a generic `Add<T>` generates nothing.
 
@@ -17,7 +17,7 @@
 - `EventTypeBindings`' public constructor is **internal**; the only public entry is `new JsonlEventStoreOptions().EventTypeBindings`.
 - Write recipe is byte-exact: `'{"$type":"' + tag + '"' + payload[1..]` where `payload = SerializeToUtf8Bytes(concrete)` and `payload[0] == '{'`. **No comma, opening brace dropped.** Zero-member payload → `{"$type":"<tag>"}`.
 - Read rule is a **fallback, not a gate**: sniff only the object's **first member**, case-insensitively; if its name is not the discriminator this store recognises or its value is not a bound tag, deserialize through the existing `Deserialize<TEventBase>` path unconditionally. Torn-tail and `PeekFirstAsync`-swallow semantics are unchanged.
-- Accepted set is `TEventBase ∪ bound`; the batch stays one buffer, one `WriteAsync`, one `FlushAsync`. A bound type also assignable to `TEventBase`, or `TEventBase` being `IDomainEvent`, is refused at construction.
+- Accepted set is `TEventBase ∪ bound`; the batch stays one buffer, one `WriteAsync`, one `FlushAsync`. A bound type also assignable to `TEventBase`, or `TEventBase` being `IEvent`, is refused at construction.
 - Canonical tags: `PicoActorSagaCompleted`, `PicoActorSagaFailed` (permanent wire format; no aliases in this release).
 - `TypePrefix` prefix = `events[0].GetType().Name`; a prefix never contains `-`; short-name uniqueness is by CLR short name (pre-existing, not diagnosed).
 - Build 0 warnings; `dotnet csharpier check .`; explicit `git add`; do not pre-refresh `api/`.
@@ -76,7 +76,7 @@
 
 - [ ] **Step 1: failing tests** — `Bnd3_ExistingCorpusTag_IsReadable_AndRewritesByteIdentical`, `Bnd4_UnknownTag_IsLoud`, `Bnd9_BoundTypeWithoutGeneratedSerializer_IsRefusedOnFirstWrite`, `Bnd11_UnknownPrefix_IsReachableById_NotByType`, `Bnd12_InterfaceBase_IsRefusedAtConstruction`, `Bnd13_NonFirstDiscriminator_IsTreatedAsAbsent`.
 - [ ] **Step 2: run** → red.
-- [ ] **Step 3: implement** the first-member, case-insensitive sniff + bound dispatch + fallback; the binding-specific wrap message; the construction-time refusals (`IDomainEvent` base, assignable bound type).
+- [ ] **Step 3: implement** the first-member, case-insensitive sniff + bound dispatch + fallback; the binding-specific wrap message; the construction-time refusals (`IEvent` base, assignable bound type).
 - [ ] **Step 4: run** → green; full suite; format; commit `feat(store): read bound events by discriminator`.
 - [ ] **Step 5: reverse-break (manual, revert each)**: trust the miss/tag without the first-member check → Bnd13 red; drop the splice's `payload[1..]` brace handling → Bnd3 red; remove the `[GenerateSerializer]` markers → Bnd0/Bnd1 red.
 
