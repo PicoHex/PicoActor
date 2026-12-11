@@ -12,7 +12,7 @@
 #                        initializer calls PicoMediator.MediatorAutoSubscriptionRegistry,
 #                        so a missing PicoMediator dependency surfaces here as
 #                        TypeInitializationException -> FileNotFoundException.
-#   probe "with-event" — additionally declares one IDomainEvent, which makes the
+#   probe "with-event" — additionally declares one IEvent, which makes the
 #                        PicoMediator generator emit a dispatcher into the consumer
 #                        assembly. Guards the COMPILE surface: a missing
 #                        PicoMediator reference surfaces here as CS0234.
@@ -159,6 +159,7 @@ read -r -d '' MINIMAL_SOURCE <<'CSHARP'
 using PicoActor;
 using PicoActor.Abs;
 using PicoActor.EventStore.InMemory;
+using PicoMediator.Abs;
 
 var system = new ActorSystem(new ActorSystemOptions { EventStore = new InMemoryEventStore() });
 system.Register<SmokeActor>(_ => new SmokeActor());
@@ -176,12 +177,13 @@ public sealed class SmokeActor : Actor
 }
 CSHARP
 
-# 3b. Actor + one IDomainEvent declaration: the consumer assembly now hosts
+# 3b. Actor + one IEvent declaration: the consumer assembly now hosts
 #     PicoMediator-generated dispatcher code.
 read -r -d '' WITH_EVENT_SOURCE <<'CSHARP'
 using PicoActor;
 using PicoActor.Abs;
 using PicoActor.EventStore.InMemory;
+using PicoMediator.Abs;
 
 var system = new ActorSystem(new ActorSystemOptions { EventStore = new InMemoryEventStore() });
 system.Register<SmokeActor>(_ => new SmokeActor());
@@ -192,7 +194,7 @@ Console.WriteLine($"SMOKE with-event OK actorId={actor.Id}");
 
 public sealed record SmokeCreate : ICommand;
 
-public sealed record SmokeRaised(Guid Id) : IDomainEvent;
+public sealed record SmokeRaised(Guid Id) : IEvent;
 
 public sealed class SmokeActor : Actor
 {
