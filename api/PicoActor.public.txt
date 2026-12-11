@@ -6,11 +6,11 @@ M:PicoActor.ActorSystem..ctor(PicoActor.ActorSystemOptions options) : void
 M:PicoActor.ActorSystem.AskAsync``1(System.Guid id, PicoActor.Abs.ICommand command) : System.Threading.Tasks.ValueTask`1<TResult> override
 M:PicoActor.ActorSystem.CreateAsync``1(PicoActor.Abs.ICommand command) : System.Threading.Tasks.ValueTask`1<T> override
 M:PicoActor.ActorSystem.ExecuteSaga``2(PicoActor.Abs.ICommand command) : System.Threading.Tasks.ValueTask`1<PicoActor.Abs.SagaExecution`1<TResult>> override
-M:PicoActor.ActorSystem.FindAggregateIds(string firstEventType, System.Func`2<PicoActor.Abs.IDomainEvent, bool> firstEventMatch) : System.Threading.Tasks.ValueTask`1<System.Collections.Generic.IReadOnlyList`1<System.Guid>> override
+M:PicoActor.ActorSystem.FindAggregateIds(string firstEventType, System.Func`2<PicoMediator.Abs.IEvent, bool> firstEventMatch) : System.Threading.Tasks.ValueTask`1<System.Collections.Generic.IReadOnlyList`1<System.Guid>> override
 M:PicoActor.ActorSystem.GetAsync``1(System.Guid id) : System.Threading.Tasks.ValueTask`1<T> override
 M:PicoActor.ActorSystem.Register``1(System.Func`2<PicoActor.Abs.ICommand, T> createFactory, System.Func`1<T> rebuildFactory = null) : void override
 M:PicoActor.ActorSystem.RequestStop(System.Guid id) : void override
-M:PicoActor.ActorSystem.ResumeInterruptedSagasAsync``1(string firstEventType, System.Func`2<PicoActor.Abs.IDomainEvent, bool> firstEventMatch = null, System.Action`2<System.Exception, System.Guid> onItemError = null) : System.Threading.Tasks.ValueTask`1<System.Collections.Generic.IReadOnlyList`1<PicoActor.Abs.SagaResumeResult>> override
+M:PicoActor.ActorSystem.ResumeInterruptedSagasAsync``1(string firstEventType, System.Func`2<PicoMediator.Abs.IEvent, bool> firstEventMatch = null, System.Action`2<System.Exception, System.Guid> onItemError = null) : System.Threading.Tasks.ValueTask`1<System.Collections.Generic.IReadOnlyList`1<PicoActor.Abs.SagaResumeResult>> override
 M:PicoActor.ActorSystem.Send(System.Guid id, PicoActor.Abs.ICommand command) : void override
 M:PicoActor.ActorSystem.StopAllAsync() : System.Threading.Tasks.ValueTask override
 M:PicoActor.ActorSystem.StopAsync(System.Guid id) : System.Threading.Tasks.ValueTask override
@@ -18,7 +18,7 @@ M:PicoActor.ActorSystem.SweepIdleActorsAsync() : System.Threading.Tasks.ValueTas
 M:PicoActor.ActorSystemOptions..ctor() : void
 M:PicoActor.EventStoreConfig..ctor() : void
 M:PicoActor.MediatorDomainEventPublisher..ctor(PicoMediator.Abs.IPublisher publisher, PicoLog.Abs.ILogger logger = null) : void
-M:PicoActor.MediatorDomainEventPublisher.PublishAsync(System.Guid actorId, ulong version, System.Collections.Generic.IReadOnlyList`1<PicoActor.Abs.IDomainEvent> events) : System.Threading.Tasks.ValueTask override
+M:PicoActor.MediatorDomainEventPublisher.PublishAsync(System.Guid actorId, ulong version, System.Collections.Generic.IReadOnlyList`1<PicoMediator.Abs.IEvent> events) : System.Threading.Tasks.ValueTask override
 M:PicoActor.PicoActorDiExtensions.AddPicoActor(PicoDI.Abs.ISvcContainer container) : PicoDI.Abs.ISvcContainer static
 M:PicoActor.PicoActorDiExtensions.AddPicoActor(PicoDI.Abs.ISvcContainer container, PicoActor.Abs.IEventStore eventStore) : PicoDI.Abs.ISvcContainer static
 M:PicoActor.PicoActorDiExtensions.AddPicoActor(PicoDI.Abs.ISvcContainer container, PicoActor.ActorConfig config) : PicoDI.Abs.ISvcContainer static
