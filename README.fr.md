@@ -105,7 +105,9 @@ Cible `net11.0` (le runtime PicoMediator et le code bridge généré exigent net
 | `IActor` | Interface de base — fournit `Id` (UUID v7) |
 | `IActorSystem` | Contrat d'exécution — Register, CreateAsync, FindAggregateIds, GetAsync, Send, AskAsync, StopAsync, RequestStop, StopAllAsync, ExecuteSaga, ResumeInterruptedSagasAsync |
 | `ICommand` | Interface marqueur pour les commandes |
-| `IEvent` | Interface marqueur pour les événements de domaine |
+| `IEvent` | Interface marqueur pour un **fait survenu** — le seul type qu'accepte un flux d'événements (`IEvent : INotification`) |
+| `INotification` | Tout ce qui est diffusable sans être promis comme un fait — progression, diagnostic, l'enveloppe de transport |
+| `IMessage` | Marqueur racine de PicoMediator : `ICommand` et `INotification` en dérivent tous deux |
 | `IEventSourcedActor` | Interface optionnelle — Version, ReplayEvents, CommitEvents |
 | `IEventStore` | Contrat de persistance — AppendAsync (concurrence optimiste), LoadAsync, PeekFirstAsync |
 | `Actor` | Classe de base abstraite — boîte aux lettres, boucle de consommation, SignalReady, StopAsync |
@@ -669,7 +671,9 @@ public sealed class PostgresEventStore : IEventStore
 
 ### Sortie d'événements (PicoMediator)
 
-`IEvent : IEvent` — les événements de domaine sont des notifications de première classe pour PicoMediator. Après persist+mutate, le framework les publie sous forme d'**enveloppes de contexte** via le hook `IDomainEventPublisher` ; le replay (récupération) ne republie pas.
+`IEvent : INotification` — les événements de domaine sont des notifications de première classe pour PicoMediator. Après persist+mutate, le framework les publie sous forme d'**enveloppes de contexte** via le hook `IDomainEventPublisher` ; le replay (récupération) ne republie pas.
+
+**Taxonomie des messages (issue de PicoMediator) :** tout message dérive de `IMessage`. `ICommand` est une intention et peut répondre ; `INotification` est une diffusion qui n'est **pas** promise comme un fait ; `IEvent` est une notification qui **est** un fait, et c'est donc le seul type que `IEventStore` accepte. L'enveloppe de transport (`DomainEventEnvelope`) est délibérément une `INotification` et jamais un `IEvent` — elle peut être diffusée, jamais ajoutée au journal. Décidez dans cet ordre : répond à quelque chose → `ICommand` ; un fait que vous pouvez stocker ou rejouer → `IEvent` ; sinon, une diffusion → `INotification`.
 
 `MediatorDomainEventPublisher` est l'adaptateur prêt à l'emploi : enveloppe chaque événement dans un `DomainEventEnvelope(actorId, version, event)` et le publie via `Publish<DomainEventEnvelope>` (générique à la compilation, sûr pour AOT) avec isolation par événement — un abonné en échec ne bloque pas les événements suivants.
 

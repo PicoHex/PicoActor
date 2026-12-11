@@ -105,7 +105,9 @@ var rebuilt = await system.GetAsync<Counter>(counter.Id);
 | `IActor` | Базовый интерфейс — предоставляет `Id` (UUID v7) |
 | `IActorSystem` | Контракт времени выполнения — Register, CreateAsync, FindAggregateIds, GetAsync, Send, AskAsync, StopAsync, RequestStop, StopAllAsync, ExecuteSaga, ResumeInterruptedSagasAsync |
 | `ICommand` | Маркерный интерфейс для команд |
-| `IEvent` | Маркерный интерфейс для доменных событий |
+| `IEvent` | Маркерный интерфейс **свершившегося факта** — единственный тип, который принимает поток событий (`IEvent : INotification`) |
+| `INotification` | Всё, что можно широковещательно распространять, но что **не** обещано быть фактом — прогресс, диагностика, транспортный конверт |
+| `IMessage` | Корневой маркер из PicoMediator: `ICommand` и `INotification` оба наследуют от него |
 | `IEventSourcedActor` | Опциональный — Version, ReplayEvents, CommitEvents |
 | `IEventStore` | Контракт хранения — AppendAsync (оптимистичная конкурентность), LoadAsync, PeekFirstAsync |
 | `Actor` | Абстрактный базовый класс — почтовый ящик, цикл обработки, SignalReady, StopAsync |
@@ -665,7 +667,9 @@ public sealed class PostgresEventStore : IEventStore
 
 ### Вывод событий (PicoMediator)
 
-`IEvent : IEvent` — доменные события являются уведомлениями первого класса для PicoMediator. После persist+mutate фреймворк публикует их как **конверты контекста** через хук `IDomainEventPublisher`; replay (восстановление) не публикует повторно.
+`IEvent : INotification` — доменные события являются уведомлениями первого класса для PicoMediator. После persist+mutate фреймворк публикует их как **конверты контекста** через хук `IDomainEventPublisher`; replay (восстановление) не публикует повторно.
+
+**Таксономия сообщений (из PicoMediator):** каждое сообщение наследует от `IMessage`. `ICommand` — это намерение, и он может отвечать; `INotification` — это широковещательная рассылка, которая **не** обещана быть фактом; `IEvent` — это уведомление, которое **является** фактом, и поэтому это единственный тип, который принимает `IEventStore`. Транспортный конверт (`DomainEventEnvelope`) намеренно является `INotification` и никогда не `IEvent` — его можно распространять, но никогда нельзя добавить в поток. Решайте в этом порядке: отвечает на что-то → `ICommand`; факт, который вы можете сохранить или воспроизвести → `IEvent`; иначе — широковещательная рассылка → `INotification`.
 
 `MediatorDomainEventPublisher` — готовый адаптер: оборачивает каждое событие в `DomainEventEnvelope(actorId, version, event)` и публикует через `Publish<DomainEventEnvelope>` (обобщение времени компиляции, безопасно для AOT) с изоляцией по событиям — сбой одного подписчика не блокирует последующие события.
 

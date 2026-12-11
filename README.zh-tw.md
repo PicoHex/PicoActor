@@ -102,7 +102,9 @@ var rebuilt = await system.GetAsync<Counter>(counter.Id);
 | `IActor` | 基礎介面——提供 `Id`（UUID v7） |
 | `IActorSystem` | 執行時契約——Register、CreateAsync、FindAggregateIds、GetAsync、Send、AskAsync、StopAsync、RequestStop、StopAllAsync、ExecuteSaga、ResumeInterruptedSagasAsync |
 | `ICommand` | 命令標記介面 |
-| `IEvent` | 領域事件標記介面 |
+| `IEvent` | **已發生的事實**的標記介面——事件流唯一接受的型別（`IEvent : INotification`） |
+| `INotification` | 一切可廣播、但**不承諾**是事實的型別——進度、診斷、傳輸信封 |
+| `IMessage` | 來自 PicoMediator 的根標記：`ICommand` 與 `INotification` 都衍生自它 |
 | `IEventSourcedActor` | 可選介面——Version、ReplayEvents、CommitEvents |
 | `IEventStore` | 持久化契約——AppendAsync（樂觀併發）、LoadAsync、PeekFirstAsync |
 | `Actor` | 抽象基底類別——信箱、消費迴圈、SignalReady、StopAsync |
@@ -604,7 +606,9 @@ public sealed class PostgresEventStore : IEventStore
 
 ### 事件流出(PicoMediator)
 
-`IEvent : IEvent`——領域事件是 PicoMediator 一級公民通知。persist+mutate 之後,框架以**上下文信封**形式經 `IDomainEventPublisher` 鉤子發布;replay(恢復)不重複發布。
+`IEvent : INotification`——領域事件是 PicoMediator 一級公民通知。persist+mutate 之後,框架以**上下文信封**形式經 `IDomainEventPublisher` 鉤子發布;replay(恢復)不重複發布。
+
+**訊息分類(來自 PicoMediator):** 所有訊息都衍生自 `IMessage`。`ICommand` 是意圖,可以回應;`INotification` 是廣播,但不承諾是事實;`IEvent` 是**確為**事實的通知,因此是 `IEventStore` 唯一接受的型別。傳輸信封(`DomainEventEnvelope`)刻意被宣告為 `INotification`、而絕不是 `IEvent`——它可廣播,絕不可追加。按這個順序判斷:回應某種東西 → `ICommand`;一個你可能儲存或重放的事實 → `IEvent`;否則廣播 → `INotification`。
 
 `MediatorDomainEventPublisher` 是開箱即用介面卡:將每個事件包裝為 `DomainEventEnvelope(actorId, version, event)` 後逐事件 `Publish<DomainEventEnvelope>`(編譯期泛型,AOT 安全),逐事件隔離——單一訂閱者失敗不影響後續事件。
 

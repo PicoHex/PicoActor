@@ -104,7 +104,9 @@ var rebuilt = await system.GetAsync<Counter>(counter.Id);
 | `IActor` | 基本インターフェース——`Id`（UUID v7）を提供 |
 | `IActorSystem` | ランタイム契約——Register、CreateAsync、FindAggregateIds、GetAsync、Send、AskAsync、StopAsync、RequestStop、StopAllAsync、ExecuteSaga、ResumeInterruptedSagasAsync |
 | `ICommand` | コマンド用マーカーインターフェース |
-| `IEvent` | ドメインイベント用マーカーインターフェース |
+| `IEvent` | **起きた事実**のマーカーインターフェース——イベントストリームが受け付ける唯一の型（`IEvent : INotification`） |
+| `INotification` | ブロードキャストはできるが、事実であることを**約束しない**もの——進捗、診断、トランスポートエンベロープ |
+| `IMessage` | PicoMediator のルートマーカー：`ICommand` と `INotification` はどちらもこれから派生する |
 | `IEventSourcedActor` | オプショナル——Version、ReplayEvents、CommitEvents |
 | `IEventStore` | 永続化契約——AppendAsync（楽観的並行性）、LoadAsync、PeekFirstAsync |
 | `Actor` | 抽象基底クラス——メールボックス、消費ループ、SignalReady、StopAsync |
@@ -647,7 +649,9 @@ public sealed class PostgresEventStore : IEventStore
 
 ### イベント流出(PicoMediator)
 
-`IEvent : IEvent`——ドメインイベントは PicoMediator の一級市民通知。persist+mutate の後、フレームワークは**コンテキストエンベロープ**として `IDomainEventPublisher` フック経由で公開します;replay(リカバリ)は再公開しません。
+`IEvent : INotification`——ドメインイベントは PicoMediator の一級市民通知。persist+mutate の後、フレームワークは**コンテキストエンベロープ**として `IDomainEventPublisher` フック経由で公開します;replay(リカバリ)は再公開しません。
+
+**メッセージの分類(PicoMediator 由来):** すべてのメッセージは `IMessage` から派生します。`ICommand` は意図であり、応答を返せます;`INotification` はブロードキャストであり、事実であることは**約束されません**;`IEvent` は**事実である**通知であり、したがって `IEventStore` が受け付ける唯一の型です。トランスポートエンベロープ(`DomainEventEnvelope`)は意図的に `INotification` であって、`IEvent` では決してありません——ブロードキャストはできますが、追加はできません。この順に判断します:何かに応答する → `ICommand`;保存や再生がありうる事実 → `IEvent`;それ以外のブロードキャスト → `INotification`。
 
 `MediatorDomainEventPublisher` はすぐ使えるアダプタ:各イベントを `DomainEventEnvelope(actorId, version, event)` にラップしてイベントごとに `Publish<DomainEventEnvelope>`(コンパイル時ジェネリック、AOT 安全)、イベントごとに分離——1 つのサブスクライバ失敗が後続イベントを妨げません。
 

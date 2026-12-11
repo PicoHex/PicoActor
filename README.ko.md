@@ -104,7 +104,9 @@ var rebuilt = await system.GetAsync<Counter>(counter.Id);
 | `IActor` | 기본 인터페이스——`Id`(UUID v7) 제공 |
 | `IActorSystem` | 런타임 계약——Register, CreateAsync, FindAggregateIds, GetAsync, Send, AskAsync, StopAsync, RequestStop, StopAllAsync, ExecuteSaga, ResumeInterruptedSagasAsync |
 | `ICommand` | 명령용 마커 인터페이스 |
-| `IEvent` | 도메인 이벤트용 마커 인터페이스 |
+| `IEvent` | **일어난 사실**의 마커 인터페이스——이벤트 스트림이 받아들이는 유일한 타입(`IEvent : INotification`) |
+| `INotification` | 브로드캐스트할 수는 있지만 사실임을 **약속하지 않는** 것——진행 상황, 진단, 전송 엔벨로프 |
+| `IMessage` | PicoMediator의 루트 마커: `ICommand`와 `INotification` 모두 여기서 파생 |
 | `IEventSourcedActor` | 선택적——Version, ReplayEvents, CommitEvents |
 | `IEventStore` | 영속화 계약——AppendAsync(낙관적 동시성), LoadAsync, PeekFirstAsync |
 | `Actor` | 추상 기본 클래스——메일박스, 소비 루프, SignalReady, StopAsync |
@@ -642,7 +644,9 @@ public sealed class PostgresEventStore : IEventStore
 
 ### 이벤트 유출(PicoMediator)
 
-`IEvent : IEvent`——도메인 이벤트는 PicoMediator 1급 알림입니다. persist+mutate 이후 프레임워크가 **컨텍스트 엔벨로프** 형태로 `IDomainEventPublisher` 훅을 통해 발행하며;replay(복구)는 재발행하지 않습니다.
+`IEvent : INotification`——도메인 이벤트는 PicoMediator 1급 알림입니다. persist+mutate 이후 프레임워크가 **컨텍스트 엔벨로프** 형태로 `IDomainEventPublisher` 훅을 통해 발행하며;replay(복구)는 재발행하지 않습니다.
+
+**메시지 분류(PicoMediator 기준):** 모든 메시지는 `IMessage`에서 파생됩니다. `ICommand`는 의도이며 응답할 수 있습니다; `INotification`은 브로드캐스트이며 사실임을 **약속하지 않습니다**; `IEvent`는 **사실인** 알림이며, 따라서 `IEventStore`가 받아들이는 유일한 타입입니다. 전송 엔벨로프(`DomainEventEnvelope`)는 의도적으로 `INotification`이며 결코 `IEvent`가 아닙니다 — 브로드캐스트할 수는 있지만 추가할 수는 없습니다. 이 순서로 판단하세요: 무언가에 응답한다 → `ICommand`; 저장하거나 재생할 수 있는 사실 → `IEvent`; 그 밖의 브로드캐스트 → `INotification`.
 
 `MediatorDomainEventPublisher`는 즉시 사용 가능한 어댑터:각 이벤트를 `DomainEventEnvelope(actorId, version, event)`로 감싼 후 이벤트별 `Publish<DomainEventEnvelope>`(컴파일 타임 제네릭, AOT 안전), 이벤트별 격리——구독자 하나의 실패가 이후 이벤트를 막지 않습니다.
 
