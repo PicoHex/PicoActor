@@ -6,10 +6,14 @@
 // PicoJetson carries the JSON facade, the generator and the generation attribute the store's generation
 // point names (PicoJsonSerializable). PicoSerDe.Core is NOT imported: the store never spells one of its
 // types, and leaning on it transitively would turn a future PrivateAssets change upstream into a CS0246.
+global using System.Buffers;
 global using System.Buffers.Binary;
 global using System.Collections.Concurrent;
 global using System.Collections.Frozen;
 global using System.Runtime.ExceptionServices;
+// CollectionsMarshal.AsSpan is how the line scanner hands back the accumulator it already filled
+// WITHOUT the per-line ToArray copy — the view is over the list's own array, not a snapshot of it.
+global using System.Runtime.InteropServices;
 global using System.Text;
 global using Microsoft.Win32.SafeHandles;
 global using PicoActor.Abs;

@@ -683,7 +683,7 @@ public sealed class JsonlEventStore<TEventBase>
                 break;
             }
 
-            var line = scanner.Current;
+            var line = scanner.CurrentSpan;
             if (JsonlLines.IsBlank(line))
                 continue;
 
@@ -704,38 +704,85 @@ public sealed class JsonlEventStore<TEventBase>
     public async ValueTask<IEvent?> PeekFirstAsync(Guid actorId)
     {
         var path = ExistingPathFor(actorId);
-        if (path is null)
-            return null;
+        return path is null ? null : await PeekFirstAtAsync(path).ConfigureAwait(false);
+    }
 
-        await using var stream = OpenRead(path);
-        var scanner = new JsonlLineScanner(stream);
-
-        while (await scanner.MoveNextAsync(CancellationToken.None).ConfigureAwait(false))
+    /// <summary>
+    /// <see cref="PeekFirstAsync"/>, for a caller that already HOLDS the stream's path — the enumeration
+    /// pass, whose directory entry carried it.
+    /// <para>
+    /// The only thing skipped is the re-observation: <see cref="ExistingPathFor"/> would rebuild the path
+    /// from the id (three string allocations) and ask <see cref="File.Exists"/> — one stat per stream —
+    /// for an answer the caller's own pass just produced. Nothing else moves: <see cref="OpenRead"/> is
+    /// still the one place a handle is opened and <see cref="FilesOpened"/> is still counted there, so an
+    /// enumeration opens exactly the streams it always opened.
+    /// </para>
+    /// <para>
+    /// A stream that VANISHED between the pass and this open answers null, which is what the discarded
+    /// <see cref="File.Exists"/> would have reported. For the same reason the misconfiguration pass that
+    /// <see cref="ExistingPathFor"/> would have re-observed is not run: the caller's own pass ran it —
+    /// and raised whatever it had to raise — before that entry was handed over.
+    /// </para>
+    /// </summary>
+    private async ValueTask<IEvent?> PeekFirstAtAsync(string path)
+    {
+        FileStream stream;
+        try
         {
-            if (!scanner.CurrentTerminated)
-                return null;
-
-            var line = scanner.Current;
-            if (JsonlLines.IsBlank(line))
-                continue;
-
-            try
-            {
-                return DeserializeLine(line, path);
-            }
-            catch (Exception ex) when (ex is FormatException or InvalidOperationException)
-            {
-                // The IEventStore contract for this member is "null when the stream yields no
-                // deserializable event": an unclassifiable FIRST line does not abort boot. The loader
-                // is where corruption is loud.
-                _logger?.Warning(
-                    $"The first line of '{path}' is not a deserializable event: {ex.Message}"
-                );
-                return null;
-            }
+            // Unbuffered: this open exists to read ONE small block and stop.
+            stream = OpenRead(path, UnbufferedBytes);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+        catch (UnauthorizedAccessException) when (Directory.Exists(path))
+        {
+            // The name is a DIRECTORY now (it was a file when the pass saw it): the read path's own
+            // directory guard is the answer, because this call site could not open it either.
+            ThrowIfOccupiedByDirectory(path);
+            return null;
         }
 
-        return null;
+        // A first-line peek reads ~40 bytes and stops, so the buffer is the size of THAT question — and
+        // it is POOLED, because this runs once per stream in a directory that can hold thousands.
+        var buffer = ArrayPool<byte>.Shared.Rent(JsonlLineScanner.FirstLineBytes);
+        try
+        {
+            await using var handle = stream;
+            var scanner = new JsonlLineScanner(handle, buffer, syncReads: true);
+
+            while (await scanner.MoveNextAsync(CancellationToken.None).ConfigureAwait(false))
+            {
+                if (!scanner.CurrentTerminated)
+                    return null;
+
+                var line = scanner.CurrentSpan;
+                if (JsonlLines.IsBlank(line))
+                    continue;
+
+                try
+                {
+                    return DeserializeLine(line, path);
+                }
+                catch (Exception ex) when (ex is FormatException or InvalidOperationException)
+                {
+                    // The IEventStore contract for this member is "null when the stream yields no
+                    // deserializable event": an unclassifiable FIRST line does not abort boot. The loader
+                    // is where corruption is loud.
+                    _logger?.Warning(
+                        $"The first line of '{path}' is not a deserializable event: {ex.Message}"
+                    );
+                    return null;
+                }
+            }
+
+            return null;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     /// <inheritdoc/>
@@ -1392,7 +1439,16 @@ public sealed class JsonlEventStore<TEventBase>
 
             // Here the type lives in the CONTENT, so reading is the only way to classify the aggregate
             // — and a corrupt first line yields no id. Enumeration never aborts boot, never guesses.
-            var first = await PeekFirstAsync(entry.Id).ConfigureAwait(false);
+            //
+            // The pass HANDS US the entry, so the path it names is already in hand: re-deriving it from
+            // the id and re-stating the file's existence would be a second string trio and a second
+            // stat per stream, for an answer this loop is holding. The shortcut is taken only for the
+            // CANONICAL spelling — so the path string it builds is byte-identical to the one the id
+            // would build, and every other spelling (a hex-case variant, which the name grammar
+            // accepts) falls back to the full derivation, exactly as before.
+            var first = IsCanonicalIdOnlyName(entry.Id, entry.File.Name)
+                ? await PeekFirstAtAsync(Path.Combine(_root, entry.File.Name)).ConfigureAwait(false)
+                : await PeekFirstAsync(entry.Id).ConfigureAwait(false);
             if (first is not null && first.GetType().Name == firstEventType)
                 result.Add(entry.Id);
         }
@@ -1437,7 +1493,19 @@ public sealed class JsonlEventStore<TEventBase>
     /// The ONE place a read handle is opened, and therefore the one place
     /// <see cref="FilesOpened"/> moves — a write handle is not an open for this counter's purpose.
     /// </summary>
-    private FileStream OpenRead(string path)
+    private FileStream OpenRead(string path) => OpenRead(path, DefaultReadBufferBytes);
+
+    /// <summary>
+    /// The same open, for a caller that knows how much it is going to read.
+    /// <para>
+    /// <paramref name="bufferBytes"/> is <see cref="FileStream"/>'s own read-ahead buffer. Passing
+    /// <see cref="UnbufferedBytes"/> turns buffering OFF, so a read lands in the caller's buffer and
+    /// nowhere else. That matters to a first-line peek: the default buffer allocates 4 KiB on the first
+    /// read (4 913 B/op measured) to serve a read of ~40 bytes, once per stream. A full pass keeps the
+    /// default, where read-ahead is the whole point.
+    /// </para>
+    /// </summary>
+    private FileStream OpenRead(string path, int bufferBytes)
     {
         // Counted AFTER the handle exists: the counter measures what a read COSTS, and an open another
         // process refused to share cost this store nothing but an exception.
@@ -1445,11 +1513,18 @@ public sealed class JsonlEventStore<TEventBase>
             path,
             FileMode.Open,
             FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete
+            FileShare.ReadWrite | FileShare.Delete,
+            bufferBytes
         );
         Interlocked.Increment(ref _filesOpened);
         return stream;
     }
+
+    /// <summary>The read-ahead <see cref="FileStream"/> picks for itself when this store does not care.</summary>
+    private const int DefaultReadBufferBytes = 4096;
+
+    /// <summary>No read-ahead: the read goes straight into the caller's buffer.</summary>
+    private const int UnbufferedBytes = 1;
 
     /// <summary>
     /// The path of <paramref name="actorId"/>'s stream, or <see langword="null"/> when THIS format has
@@ -2212,6 +2287,31 @@ public sealed class JsonlEventStore<TEventBase>
     internal string IdOnlyPathFor(Guid actorId) =>
         Path.Combine(_root, actorId.ToString("D") + StreamSuffix);
 
+    /// <summary>
+    /// Is <paramref name="fileName"/> the CANONICAL <c>&lt;id:D&gt;.jsonl</c> spelling of this id?
+    /// <para>
+    /// This is the guard on the enumeration's path shortcut, and it is a guard rather than a formality:
+    /// the name grammar accepts a GUID in ANY hex case (<see cref="Guid.TryParseExact(string?, string, out Guid)"/>
+    /// does), so a file called <c>AB12…-….jsonl</c> classifies as this id's stream while
+    /// <see cref="IdOnlyPathFor"/> — and therefore every read of it — spells the name in lower case. On a
+    /// case-sensitive file system those are two different names, and taking the entry's name there would
+    /// answer for a stream the store's own path never reaches.
+    /// </para>
+    /// <para>
+    /// The comparison is done in a stack buffer: this runs once per stream in the enumeration and its
+    /// whole purpose is to stop allocating strings.
+    /// </para>
+    /// </summary>
+    private static bool IsCanonicalIdOnlyName(Guid id, string fileName)
+    {
+        Span<char> canonical = stackalloc char[36 + 6];
+        if (!id.TryFormat(canonical, out var written, "D"))
+            return false;
+
+        StreamSuffix.AsSpan().CopyTo(canonical[written..]);
+        return fileName.AsSpan().SequenceEqual(canonical[..(written + StreamSuffix.Length)]);
+    }
+
     private string SnapshotPathFor(Guid actorId) =>
         Path.Combine(_snapshotRoot, actorId.ToString("D") + SnapshotSuffix);
 
@@ -2551,7 +2651,7 @@ public sealed class JsonlEventStore<TEventBase>
     /// custom discriminator, keep reading exactly as they do today.
     /// </para>
     /// </summary>
-    private IEvent DeserializeLine(byte[] line, string path)
+    private IEvent DeserializeLine(ReadOnlySpan<byte> line, string path)
     {
         var sniffed = TryReadDiscriminator(line, out var tag);
         var unboundTag = sniffed ? tag : null;
@@ -2560,7 +2660,10 @@ public sealed class JsonlEventStore<TEventBase>
         {
             try
             {
-                if (read(line) is { } boundEvent)
+                // A BOUND event's reader is a `Func<byte[], IEvent?>` (the generator's closed generic
+                // takes an array), so THIS branch — and only this one — materialises the line. The
+                // polymorphic reader below reads the span directly.
+                if (read(line.ToArray()) is { } boundEvent)
                 {
                     Interlocked.Increment(ref _deserializedEvents);
                     return boundEvent;
