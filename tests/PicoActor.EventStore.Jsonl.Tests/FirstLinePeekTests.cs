@@ -166,7 +166,10 @@ public sealed class FirstLinePeekTests
         await Assert.That(await store.ListAggregateIdsAsync(nameof(SSnapshotAdded))).IsEmpty();
 
         var messages = string.Join("\n", logger.Messages);
-        if (OperatingSystem.IsWindows())
+        // The discriminator is the FILE SYSTEM, not the OS name: macOS's default volume (APFS) is
+        // case-insensitive exactly like Windows, so branching on IsWindows() sent a mac runner down
+        // the case-sensitive arm and failed it — the store behaved correctly on all three.
+        if (CaseInsensitiveVolume(temp.Root))
         {
             // The canonical name resolves to the same file, so the id IS read — and the path the store
             // reports is the CANONICAL one, not the spelling the directory happened to carry.
@@ -179,6 +182,26 @@ public sealed class FirstLinePeekTests
             // pre-change answer, and the reason the guard exists instead of the shortcut being taken
             // unconditionally.
             await Assert.That(messages).IsEmpty();
+        }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="root"/> sits on a case-insensitive volume — asked, not assumed.
+    /// <c>OperatingSystem.IsWindows()</c> answers a different question: Windows is case-insensitive
+    /// and Linux is not, but macOS is case-insensitive by default, so the platform name cannot decide.
+    /// </summary>
+    private static bool CaseInsensitiveVolume(string root)
+    {
+        var name = "CaseProbe-" + Guid.NewGuid().ToString("N") + ".tmp";
+        var probe = Path.Combine(root, name);
+        File.WriteAllText(probe, "");
+        try
+        {
+            return File.Exists(Path.Combine(root, name.ToUpperInvariant()));
+        }
+        finally
+        {
+            File.Delete(probe);
         }
     }
 
