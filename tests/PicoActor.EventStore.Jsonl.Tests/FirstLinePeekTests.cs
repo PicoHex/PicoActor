@@ -178,10 +178,12 @@ public sealed class FirstLinePeekTests
         }
         else
         {
-            // Case-sensitive: the canonical path does not exist, so this stream is not found — the
-            // pre-change answer, and the reason the guard exists instead of the shortcut being taken
-            // unconditionally.
-            await Assert.That(messages).IsEmpty();
+            // Case-sensitive: the canonical path does not exist, so this stream is not this id at all —
+            // the store must neither read it nor report on it. Asserting `messages` is EMPTY is wrong:
+            // the constructor logs the event-type bindings, so it is never empty on any platform. The
+            // claim is about THIS stream: neither spelling of its path may appear.
+            await Assert.That(messages.Contains(canonical, StringComparison.Ordinal)).IsFalse();
+            await Assert.That(messages.Contains(upper, StringComparison.Ordinal)).IsFalse();
         }
     }
 
