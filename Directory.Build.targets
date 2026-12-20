@@ -21,6 +21,16 @@
          these two are the verified replacements. -->
     <StackTraceSupport>false</StackTraceSupport>
     <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <!-- The largest size lever of the three, and the one a tier named "minimal + size levers"
+         was missing. Measured on the Counter sample, win-x64, same tree, only this changed:
+         3,393,024 -> 2,941,440 B (-13.3 %). On win-x64 Size also turns on the dehydrate flag, which
+         is why it beats IlcDehydrate=true alone (2,996,736 B) — the SDK only adds that flag for
+         Size or an explicit IlcDehydrate. Throughput is not a goal for this tier: the only
+         consumer is samples/PicoActor.Sample, which AssERTS its behaviour and exits non-zero on
+         a mismatch, so the shrink is checked for correctness by the same run that checks the
+         tier. Do NOT hoist this to the minimal tier or to the libraries: it trades speed for
+         bytes and a benchmark consumer would inherit the wrong side of that trade. -->
+    <OptimizationPreference>Size</OptimizationPreference>
   </PropertyGroup>
 
   <!-- Packable libraries carry the AOT/trim contract: annotated + analyzer-checked -->
