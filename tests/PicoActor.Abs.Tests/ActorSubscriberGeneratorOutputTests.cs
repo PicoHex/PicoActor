@@ -130,6 +130,41 @@ public sealed class ActorSubscriberGeneratorOutputTests
     private static int CountOccurrences(string source, string marker) =>
         source.Split(marker, StringSplitOptions.None).Length - 1;
 
+    /// <summary>
+    /// Capability-driven generation: an assembly that uses none of the capability gets NO
+    /// generated source at all — not an empty configurator, not a configurator with no
+    /// registrations. The capability is "domain-event subscription" and a compilation either
+    /// has an <c>IDomainEventSubscriber&lt;T&gt;</c> implementation or it does not; when it does
+    /// not, <c>GenerateRegistrations</c> returns before building anything.
+    /// <para>
+    /// This is the one half of "generate only what the assembly uses" that this repository can
+    /// state: the other half (switch off one capability while using another) does not exist
+    /// here, because there is no second capability — and no attribute-based capability
+    /// selector, which would have exactly one subclass.
+    /// </para>
+    /// </summary>
+    [Test]
+    public async Task NoSubscriber_UsesNoneOfTheCapability_GeneratesNoSource()
+    {
+        const string OnlyAnEvent = """
+            using PicoActor.Abs;
+            using PicoMediator.Abs;
+
+            public sealed record NoSubscriberProbe(int Id) : IEvent;
+            """;
+        var driver = FixCGeneratorHarness.RunGenerator("NoSubsApp", OnlyAnEvent);
+        var source = FindGeneratedSource(driver, "PicoActorSubscriberRegistrations");
+
+        await Assert.That(source).IsNull();
+
+        // The same compilation WITH a subscriber does generate — so the null above is the
+        // capability rule, not a harness that never runs the generator at all.
+        var withSubs = FixCGeneratorHarness.RunGenerator("SubsApp", InputSource);
+        await Assert
+            .That(FindGeneratedSource(withSubs, "PicoActorSubscriberRegistrations"))
+            .IsNotNull();
+    }
+
     [Test]
     public async Task ConfiguratorId_IsStablePerAssembly()
     {

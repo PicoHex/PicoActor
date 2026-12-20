@@ -706,7 +706,17 @@ isolation — one failing subscriber never blocks later events.
 
 Event handlers are plain classes implementing `IDomainEventSubscriber<TEvent>`
 — PicoActor.Gen (embedded in PicoActor.Abs) scans and auto-registers them;
-no manual wiring. The handler receives a typed envelope carrying the source
+no manual wiring.
+
+**Generated only what the assembly uses.** An assembly with no
+`IDomainEventSubscriber<T>` implementation gets **no generated file at all** — not an empty
+configurator. The capability set here is one item (domain-event subscription) and both halves of
+it — the per-handler `Reg<T>` line and the dispatch `switch` arm — are emitted together or not at
+all, because neither works alone: a handler with no `Reg<T>` is invisible to `TryGetServices`, and
+a `Reg<T>` with no arm is never reached. There is no attribute-based capability selector for the
+same reason (it would have one subclass). `PicoActor.EventStore.Gen` is the other half of the rule:
+it emits no code (pure analyzer) and ships inside `PicoActor.EventStore.Jsonl`, so a project that
+does not reference the JSONL store never loads it. The handler receives a typed envelope carrying the source
 aggregate context (`ActorId`, `Version`) plus a narrow `ICommandSender` port:
 
 Handlers may be declared as classes or records. An implementation with no accessible (public or internal) instance constructor fails the build with **PICA001** instead of emitting broken registration code.

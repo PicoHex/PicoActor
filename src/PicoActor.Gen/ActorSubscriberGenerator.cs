@@ -6,6 +6,28 @@ namespace PicoActor.Gen;
 /// configurator (id "pico-actor::&lt;assembly&gt;") into MediatorAutoSubscriptionRegistry.
 /// The configurator registers each handler (append semantics — multiple handlers
 /// per event type are supported) and one envelope bridge per distinct event type.
+/// <para>
+/// <b>Generation is capability-driven: nothing is emitted for a capability the assembly does not
+/// use.</b> This repository's capability set is ONE item — "domain-event subscription" — and an
+/// assembly either uses it or does not:
+/// <list type="bullet">
+/// <item>no <c>IDomainEventSubscriber&lt;T&gt;</c> implementation anywhere in the compilation ⇒
+/// <c>GenerateRegistrations</c> returns before building anything and NO file is added (an
+/// empty assembly gets zero generated code, not an empty configurator);</item>
+/// <item>at least one ⇒ both halves are emitted, because they are two halves of the same
+/// capability and neither works alone: a handler with no <c>Reg&lt;T&gt;</c> line is invisible to
+/// <c>TryGetServices</c>, and a <c>Reg&lt;T&gt;</c> line with no <c>case</c> arm is never
+/// reached. There is therefore no second capability to switch off, and no capability attribute:
+/// a [attribute] pair would have one subclass and one behaviour.</item>
+/// </list>
+/// </para>
+/// <para>
+/// The other generator in this repository, <c>PicoActor.EventStore.Gen</c>, emits no code at all
+/// (<c>AddSource</c> count 0 — it is a pure <c>DiagnosticAnalyzer</c>), and it ships inside
+/// <c>analyzers/dotnet/cs</c> of <c>PicoActor.EventStore.Jsonl</c>, so a project that does not
+/// reference the JSONL store never loads it. That is the same rule ("only what the assembly
+/// uses") applied to a capability that is an analyzer rather than an emitter.
+/// </para>
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class ActorSubscriberGenerator : IIncrementalGenerator
