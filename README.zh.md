@@ -639,7 +639,7 @@ var system = (IActorSystem)scope.GetService(typeof(IActorSystem));
 // 自定义 publisher 显式接线:AddPicoActor(IPublisher)(实例需在 Build() 前可用)。
 ```
 
-> **必需包:** 需要添加的只有 `PicoActor`(自带 `PicoActor.Abs` 与 `PicoDI.Abs`/`PicoLog.Abs`/`PicoMediator.Abs`/`PicoMediator` 抽象)。声明 `IDomainEventSubscriber<TEvent>` 处理器无需额外加包——`PicoMediator` 本身就是 `PicoActor` 的依赖(生成的 configurator 在 `[ModuleInitializer]` 里把自己注册到 `MediatorAutoSubscriptionRegistry`,并为每个处理器注册一行 `Reg<T>`);使用容器接线(`SvcContainer`、`AddPicoMediator`)时需再加 `PicoDI` 与 `PicoMediator.DI`。
+> **必需包:** 除了 `PicoActor`(自带 `PicoActor.Abs` 与 `PicoDI.Abs`/`PicoLog.Abs`/`PicoMediator.Abs`/`PicoMediator` 抽象)之外,还需要一个存储包——内存用 `PicoActor.EventStore.InMemory`(用 `AddPicoActorInMemoryStore()` 注册),持久化用 `PicoActor.EventStore.Jsonl`(自带 `PicoJetson`)。声明 `IDomainEventSubscriber<TEvent>` 处理器无需额外加包——`PicoMediator` 本身就是 `PicoActor` 的依赖(生成的 configurator 在 `[ModuleInitializer]` 里把自己注册到 `MediatorAutoSubscriptionRegistry`,并为每个处理器注册一行 `Reg<T>`);使用容器接线(`SvcContainer`、`AddPicoMediator`)时需再加 `PicoDI` 与 `PicoMediator.DI`。
 
 **目标框架下限是 `net11.0`,而且它由依赖强制,不是由我们强制。** `PicoMediator.Abs`、`PicoDI` 与 `PicoLog.Abs` 从 **`2026.11.3`** 起才提供 `net11.0`,`PicoJetson` 则从 **`2026.18.0`** 起。仍以 `net10.0` 为目标的项目在 `restore` 时会失败并报 **`NU1202`**——这些包没有对应的资产,所以这不是 `<NoWarn>` 能糊过去的事。
 
