@@ -706,17 +706,7 @@ isolation — one failing subscriber never blocks later events.
 
 Event handlers are plain classes implementing `IDomainEventSubscriber<TEvent>`
 — PicoActor.Gen (embedded in PicoActor.Abs) scans and auto-registers them;
-no manual wiring.
-
-**Generated only what the assembly uses.** An assembly with no
-`IDomainEventSubscriber<T>` implementation gets **no generated file at all** — not an empty
-configurator. The capability set here is one item (domain-event subscription) and both halves of
-it — the per-handler `Reg<T>` line and the dispatch `switch` arm — are emitted together or not at
-all, because neither works alone: a handler with no `Reg<T>` is invisible to `TryGetServices`, and
-a `Reg<T>` with no arm is never reached. There is no attribute-based capability selector for the
-same reason (it would have one subclass). `PicoActor.EventStore.Gen` is the other half of the rule:
-it emits no code (pure analyzer) and ships inside `PicoActor.EventStore.Jsonl`, so a project that
-does not reference the JSONL store never loads it. The handler receives a typed envelope carrying the source
+no manual wiring. The handler receives a typed envelope carrying the source
 aggregate context (`ActorId`, `Version`) plus a narrow `ICommandSender` port:
 
 Handlers may be declared as classes or records. An implementation with no accessible (public or internal) instance constructor fails the build with **PICA001** instead of emitting broken registration code.
@@ -764,9 +754,22 @@ idempotent and bounded.
 > relying on the generated registrations must therefore call
 > `EnvelopeSubscriberBridges.RegisterSubscriberBridge<TEvent>(container)`, not
 > `new EnvelopeSubscriberBridge<TEvent>(...)` (which does not compile outside the package).
-> Generated code already does this; the method is public only so that a hand-written
-> registration has a supported way in. One call per **distinct event type**, not per handler —
-> a type with five handlers still gets one bridge.
+> **Generated code does not call this.** It registers one transport dispatcher per assembly
+> (`EnvelopeDispatcher_<asm>`), which switches on the event type and calls
+> `EnvelopeSubscriberBridges.Deliver`. `RegisterSubscriberBridge<TEvent>` is the manual path: it
+> gives you one bridge per **distinct event type** (not per handler — a type with five handlers
+> still gets one bridge) and is public only so that a hand-written registration has a supported
+> way in.
+
+> **Generates only what the assembly uses.** An assembly with no
+> `IDomainEventSubscriber<T>` implementation gets **no generated file at all** — not an empty
+> configurator. The capability set here is one item (domain-event subscription) and both halves of
+> it — the per-handler `Reg<T>` line and the dispatch `switch` arm — are emitted together or not at
+> all, because neither works alone: a handler with no `Reg<T>` is invisible to `TryGetServices`, and
+> a `Reg<T>` with no arm is never reached. There is no attribute-based capability selector for the
+> same reason (it would have one subclass). `PicoActor.EventStore.Gen` is the other half of the
+> rule: it emits no code (pure analyzer) and ships inside `PicoActor.EventStore.Jsonl`, so a project
+> that does not reference the JSONL store never loads it.
 
 > **Breaking change:** direct `ISubscriber<TEvent>` (PicoMediator)
 > subscribers no longer receive PicoActor domain events. Migrate to
@@ -838,7 +841,7 @@ Notes:
 |------|-----------------|
 | Actors + event sourcing, in-memory | `PicoActor` (`PicoActor.Abs`, `PicoDI.Abs`, `PicoLog.Abs`, `PicoMediator.Abs`, `PicoMediator` come with it) + `PicoActor.EventStore.InMemory` (with PicoDI: `AddPicoActorInMemoryStore()`) |
 | Durable event streams | + `PicoActor.EventStore.Jsonl` (`PicoJetson` comes with it) |
-| Declaring `IDomainEventSubscriber<TEvent>` handlers | nothing extra — `PicoMediator` is a dependency of `PicoActor` (the generated registrations go through `EnvelopeSubscriberBridges.RegisterSubscriberBridge<TEvent>`, which calls its `MediatorAutoSubscriptionRegistry`) |
+| Declaring `IDomainEventSubscriber<TEvent>` handlers | nothing extra — `PicoMediator` is a dependency of `PicoActor` (the generated configurator registers itself with `MediatorAutoSubscriptionRegistry` from a `[ModuleInitializer]`, and registers each handler with `Reg<T>`) |
 | PicoDI wiring / event outflow (`SvcContainer`, `AddPicoMediator`) | + `PicoDI`, `PicoMediator.DI` |
 
 **Target framework floor: `net11.0`, and it is enforced by the dependencies, not by us.** `PicoMediator.Abs`,

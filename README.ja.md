@@ -684,7 +684,7 @@ var system = (IActorSystem)scope.GetService(typeof(IActorSystem));
 // カスタム publisher の明示的配線:AddPicoActor(IPublisher)(インスタンスは Build() 前に必要)。
 ```
 
-> **必要なパッケージ:** `PicoActor`(`PicoActor.Abs` と `PicoDI.Abs`/`PicoLog.Abs`/`PicoMediator.Abs`/`PicoMediator` を同梱)に加えて、ストアのパッケージが 1 つ必要です——インメモリなら `PicoActor.EventStore.InMemory`(`AddPicoActorInMemoryStore()` で登録)、永続化なら `PicoActor.EventStore.Jsonl`(PicoJetson を同梱)。`IDomainEventSubscriber<TEvent>` を宣言する場合の追加パッケージはありません。`PicoMediator` は `PicoActor` の依存パッケージとして同梱されます(生成される登録は `EnvelopeSubscriberBridges.RegisterSubscriberBridge<TEvent>` を経由し、同パッケージの `MediatorAutoSubscriptionRegistry` を呼び出します)。コンテナ配線(`SvcContainer`、`AddPicoMediator`)を使う場合は `PicoDI` と `PicoMediator.DI` を追加します。
+> **必要なパッケージ:** `PicoActor`(`PicoActor.Abs` と `PicoDI.Abs`/`PicoLog.Abs`/`PicoMediator.Abs`/`PicoMediator` を同梱)に加えて、ストアのパッケージが 1 つ必要です——インメモリなら `PicoActor.EventStore.InMemory`(`AddPicoActorInMemoryStore()` で登録)、永続化なら `PicoActor.EventStore.Jsonl`(PicoJetson を同梱)。`IDomainEventSubscriber<TEvent>` を宣言する場合の追加パッケージはありません。`PicoMediator` は `PicoActor` の依存パッケージとして同梱されます(生成される configurator は `[ModuleInitializer]` から `MediatorAutoSubscriptionRegistry` に自身を登録し、各ハンドラを `Reg<T>` で登録します)。コンテナ配線(`SvcContainer`、`AddPicoMediator`)を使う場合は `PicoDI` と `PicoMediator.DI` を追加します。
 
 **ターゲットフレームワークの下限は `net11.0` で、これは依存パッケージによって強制されます(私たちではありません)。** `PicoMediator.Abs`、`PicoDI`、`PicoLog.Abs` は **`2026.11.3`** から、`PicoJetson` は **`2026.18.0`** から `net11.0` のみを出荷します。`net10.0` を対象にしたままのプロジェクトは `restore` が **`NU1202`** で失敗します——パッケージにそのアセットがないためで、`<NoWarn>` で覆い隠せる話ではありません。
 
@@ -698,9 +698,10 @@ var system = (IActorSystem)scope.GetService(typeof(IActorSystem));
 > `IDomainEventSubscriber<TEvent>` に絞り込むエンベロープのブリッジは `PicoActor.Abs` に対して **internal** です——全イベント型を
 > 1 つの汎用実装で賄うため、意図的に公開面には含めていません。したがって、生成された登録に任せず自分でサブスクライバを登録するコードは
 > `EnvelopeSubscriberBridges.RegisterSubscriberBridge<TEvent>(container)` を呼ぶ必要があります
-> (`new EnvelopeSubscriberBridge<TEvent>(...)` はパッケージ外ではコンパイルできません)。生成コードはすでにそうしています;
-> このメソッドが public なのは、手書きの登録にサポートされた入口を用意するためだけです。呼び出しは**イベント型ごとに 1 回**であり、
-> ハンドラごとではありません——ハンドラを 5 つ持つ型でもブリッジは 1 つです。
+> (`new EnvelopeSubscriberBridge<TEvent>(...)` はパッケージ外ではコンパイルできません)。
+> **生成コードはこれを呼びません。** 生成コードはアセンブリごとにトランスポート dispatcher を 1 つ登録し(`EnvelopeDispatcher_<asm>`)、それがイベント型で switch して `EnvelopeSubscriberBridges.Deliver` を呼び出します。`RegisterSubscriberBridge<TEvent>` のほうが手書き用の経路です:それは**イベント型ごとに 1 回**のブリッジを 1 つ与え(ハンドラごとではありません——ハンドラを 5 つ持つ型でもブリッジは 1 つです)、public なのは手書きの登録にサポートされた入口を用意するためだけです。
+
+> **アセンブリが実際に使うものだけを生成します。** `IDomainEventSubscriber<T>` の実装を持たないアセンブリには**生成ファイルがそもそも作られません**——空の configurator が作られるのでもありません。ここでの機能セットは 1 項目(ドメインイベント購読)だけで、その両半分——ハンドラごとの `Reg<T>` 行とディスパッチの `switch` arm——は一緒に出力されるか、まったく出力されないかのどちらかです。どちらか片方だけでは動かないからです:`Reg<T>` の無いハンドラは `TryGetServices` から見えず、arm の無い `Reg<T>` には決して到達しません。同じ理由で attribute ベースの機能セレクタも存在しません(サブクラスが 1 つしかないだけです)。`PicoActor.EventStore.Gen` は同じ規則のもう半分です:コードを一切出力せず(純粋な analyzer)、`PicoActor.EventStore.Jsonl` に同梱されて出荷されるので、その JSONL ストアを参照しないプロジェクトは決して読み込みません。
 
 > **破壊的変更:** 直接の `ISubscriber<TEvent>`(PicoMediator)サブスクライバは PicoActor ドメインイベントを受信しなくなります。`IDomainEventSubscriber<TEvent>` に移行してください;エンベロープの `ActorId`/`Version` が手動で埋め込んだ集約 id を置き換えます。カスタム publisher(`AddPicoActor(IPublisher)`)は現在、生イベントの代わりに `DomainEventEnvelope` インスタンスを受信します——`Publish<TEvent>` 実装をそれに合わせて適応してください(観測されるペイロード形状のみ変化;アクターパイプラインは影響なし)。 `IEventStoreEnumerator.ListAggregateIds(string)` は非同期の `ListAggregateIdsAsync(string)` になりました——独自の列挙子はシグネチャを更新してください。
 

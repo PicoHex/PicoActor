@@ -641,7 +641,7 @@ var system = (IActorSystem)scope.GetService(typeof(IActorSystem));
 // 自訂 publisher 顯式接線:AddPicoActor(IPublisher)(實例需在 Build() 前可用)。
 ```
 
-> **必需套件:** 需要加入的只有 `PicoActor`(自帶 `PicoActor.Abs` 與 `PicoDI.Abs`/`PicoLog.Abs`/`PicoMediator.Abs`/`PicoMediator` 抽象)。宣告 `IDomainEventSubscriber<TEvent>` 處理器無需額外加入套件——`PicoMediator` 本身就是 `PicoActor` 的相依套件(生成的註冊透過 `EnvelopeSubscriberBridges.RegisterSubscriberBridge<TEvent>` 進行,後者呼叫它的 `MediatorAutoSubscriptionRegistry`);使用容器接線(`SvcContainer`、`AddPicoMediator`)時需再加 `PicoDI` 與 `PicoMediator.DI`。
+> **必需套件:** 需要加入的只有 `PicoActor`(自帶 `PicoActor.Abs` 與 `PicoDI.Abs`/`PicoLog.Abs`/`PicoMediator.Abs`/`PicoMediator` 抽象)。宣告 `IDomainEventSubscriber<TEvent>` 處理器無需額外加入套件——`PicoMediator` 本身就是 `PicoActor` 的相依套件(生成的 configurator 在 `[ModuleInitializer]` 裡把自己註冊到 `MediatorAutoSubscriptionRegistry`,並為每個處理器註冊一行 `Reg<T>`);使用容器接線(`SvcContainer`、`AddPicoMediator`)時需再加 `PicoDI` 與 `PicoMediator.DI`。
 
 **目標框架下限是 `net11.0`,而且它由相依套件強制,不是由我們。** `PicoMediator.Abs`、`PicoDI` 與 `PicoLog.Abs` 從 **`2026.11.3`** 起才提供 `net11.0`,`PicoJetson` 則從 **`2026.18.0`** 起。仍以 `net10.0` 為目標的專案在 `restore` 時會失敗並回報 **`NU1202`**——這些套件沒有對應的資產,所以這不是 `<NoWarn>` 能掩蓋的事。
 
@@ -654,8 +654,10 @@ var system = (IActorSystem)scope.GetService(typeof(IActorSystem));
 > **手寫訂閱者橋接,就是呼叫套件提供的入口。** 把 `DomainEventEnvelope` 收窄為 `IDomainEventSubscriber<TEvent>` 的信封橋,對
 > `PicoActor.Abs` 而言是 **internal** 的——它刻意不屬於公開面,因為一份泛型實作就服務所有事件型別。因此,自行註冊訂閱者、不依賴生成式註冊的程式碼必須呼叫
 > `EnvelopeSubscriberBridges.RegisterSubscriberBridge<TEvent>(container)`,而不是
-> `new EnvelopeSubscriberBridge<TEvent>(...)`(後者在套件外編譯不過)。生成的程式碼已經這麼做;此方法之所以 public,只是給手寫註冊留一條
-> 受支援的入口。**每個不同的事件型別**呼叫一次,而不是每個處理器一次——一個型別即使有五個處理器,也仍然只有一座橋。
+> `new EnvelopeSubscriberBridge<TEvent>(...)`(後者在套件外編譯不過)。
+> **生成的程式碼不會呼叫它。** 它每個組件註冊一個傳輸 dispatcher(`EnvelopeDispatcher_<asm>`),由後者按事件型別做 switch 並呼叫 `EnvelopeSubscriberBridges.Deliver`。`RegisterSubscriberBridge<TEvent>` 才是手寫路徑:它按**每個不同的事件型別**給你一座橋(而不是每個處理器一座——一個型別即使有五個處理器,也仍然只有一座橋),之所以 public,只是給手寫註冊留一條受支援的入口。
+
+> **只產生組件真正用得到的東西。** 沒有 `IDomainEventSubscriber<T>` 實作的組件**根本不會產生檔案**——而不是產生一個空的 configurator。這裡的能力集只有一項(領域事件訂閱),而它的兩半——每個處理器那行 `Reg<T>` 與分派的 `switch` arm——要麼一起產出,要麼都不產出,因為任何一半單獨都不工作:沒有 `Reg<T>` 的處理器對 `TryGetServices` 不可見,而沒有 arm 的 `Reg<T>` 永遠不會被走到。同一個理由下也沒有以 attribute 為基礎的能力選擇器(它只會有一個子類別)。`PicoActor.EventStore.Gen` 是同一條規則的另一半:它不產生任何程式碼(純 analyzer),並且隨 `PicoActor.EventStore.Jsonl` 一起散佈,所以不引用那個 JSONL 存放區的工程根本不會載入它。
 
 > **破壞性變更:** 直連 `ISubscriber<TEvent>`(PicoMediator)訂閱者不再收到 PicoActor 領域事件。遷移到 `IDomainEventSubscriber<TEvent>`;信封的 `ActorId`/`Version` 取代任何手工內嵌的聚合 id。自訂 publisher(`AddPicoActor(IPublisher)`)現在收到的是 `DomainEventEnvelope` 實例而非裸事件——相應適配 `Publish<TEvent>` 實作(僅觀察到的載荷形狀變化;actor 管線不受影響)。 `IEventStoreEnumerator.ListAggregateIds(string)` 改為非同步 `ListAggregateIdsAsync(string)`——自訂列舉器需更新簽章。
 
