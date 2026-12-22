@@ -13,6 +13,29 @@
   </PropertyGroup>
 
   <!-- ═══════════════════════════════════════════════════════
+       .NET 11 runtime async (EXPERIMENTAL — experiment/runtime-async branch)
+
+       <Features>runtime-async=on</Features> makes the CLR/JIT suspend-and-resume
+       `async` methods natively: the compiler stops emitting the async state machine
+       (<X>d__N) and the MoveNext/AsyncStateMachineAttribute scaffolding that goes with
+       it. The `=on` suffix is NOT optional — a bare `runtime-async` and
+       <UseRuntimeAsync>true</UseRuntimeAsync> are both silently ignored (verified on
+       SDK 11.0.100). net11.0 needs no EnablePreviewFeatures for it.
+
+       Appended to $(Features), never assigned, so a project or an SDK that already
+       sets a feature keeps it. Both netstandard2.0 generator projects
+       (PicoActor.Gen / PicoActor.EventStore.Gen) take the flag too: they are Roslyn
+       components compiled by the same compiler, and their async is not the feature's
+       subject, so the build is the answer on whether it is accepted there.
+       ═══════════════════════════════════════════════════════ -->
+  <PropertyGroup>
+    <_PicoActorFeaturesBefore>$(Features)</_PicoActorFeaturesBefore>
+    <Features Condition="'$(_PicoActorFeaturesBefore)' == ''">runtime-async=on</Features>
+    <Features Condition="'$(_PicoActorFeaturesBefore)' != ''"
+      >$(_PicoActorFeaturesBefore);runtime-async=on</Features>
+  </PropertyGroup>
+
+  <!-- ═══════════════════════════════════════════════════════
        AOT tiering (AotOptimizationLevel)
        minimal (default): reflection-free baseline — PublishAot + full trimming.
        aggressive: minimal + size levers, declared per csproj (Sample/Benchmark).
