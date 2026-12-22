@@ -2,6 +2,7 @@ B:PicoActor.Abs.ConcurrencyException : System.Exception
 B:PicoActor.Abs.EventSourcedActor : PicoActor.Abs.Actor
 B:PicoActor.Abs.SagaActor : PicoActor.Abs.EventSourcedActor
 B:PicoActor.Abs.SagaExecutionException : System.Exception
+F:PicoActor.Abs.ActorSnapshotHeader.LegacySectionKind : int = 0 const
 F:PicoActor.Abs.SagaResumeStatus.Completed : PicoActor.Abs.SagaResumeStatus = 0 const
 F:PicoActor.Abs.SagaResumeStatus.Failed : PicoActor.Abs.SagaResumeStatus = 1 const
 F:PicoActor.Abs.SagaResumeStatus.Running : PicoActor.Abs.SagaResumeStatus = 2 const
@@ -12,16 +13,23 @@ I:PicoActor.Abs.ActorOutputEvent : PicoMediator.Abs.IMessage
 I:PicoActor.Abs.ActorOutputEvent : PicoMediator.Abs.INotification
 I:PicoActor.Abs.ActorOutputEvent : System.IEquatable`1<PicoActor.Abs.ActorOutputEvent>
 I:PicoActor.Abs.ActorSnapshot : System.IEquatable`1<PicoActor.Abs.ActorSnapshot>
+I:PicoActor.Abs.ActorSnapshotHeader : System.IEquatable`1<PicoActor.Abs.ActorSnapshotHeader>
+I:PicoActor.Abs.ActorSnapshotSection : System.IEquatable`1<PicoActor.Abs.ActorSnapshotSection>
+I:PicoActor.Abs.ActorSnapshotSectionInfo : System.IEquatable`1<PicoActor.Abs.ActorSnapshotSectionInfo>
+I:PicoActor.Abs.ActorSnapshotSections : System.IEquatable`1<PicoActor.Abs.ActorSnapshotSections>
 I:PicoActor.Abs.DomainEventEnvelope : PicoMediator.Abs.IMessage
 I:PicoActor.Abs.DomainEventEnvelope : PicoMediator.Abs.INotification
 I:PicoActor.Abs.DomainEventEnvelope : System.IEquatable`1<PicoActor.Abs.DomainEventEnvelope>
 I:PicoActor.Abs.DomainEventEnvelope`1 : System.IEquatable`1<PicoActor.Abs.DomainEventEnvelope`1<TEvent>>
+I:PicoActor.Abs.EventLogRange : System.IEquatable`1<PicoActor.Abs.EventLogRange>
+I:PicoActor.Abs.EventLogTail : System.IEquatable`1<PicoActor.Abs.EventLogTail>
 I:PicoActor.Abs.EventSourcedActor : PicoActor.Abs.IActor
 I:PicoActor.Abs.EventSourcedActor : PicoActor.Abs.IEventSourcedActor
 I:PicoActor.Abs.EventSourcedActor : PicoActor.Abs.ISnapshotableActor
 I:PicoActor.Abs.ICommand : PicoMediator.Abs.IMessage
 I:PicoActor.Abs.IEventCursor : System.IAsyncDisposable
 I:PicoActor.Abs.IEventSourcedActor : PicoActor.Abs.IActor
+I:PicoActor.Abs.IEventStoreSnapshotSections : PicoActor.Abs.IEventStoreSnapshot
 I:PicoActor.Abs.ISnapshotableActor : PicoActor.Abs.IActor
 I:PicoActor.Abs.ISnapshotableActor : PicoActor.Abs.IEventSourcedActor
 I:PicoActor.Abs.SagaCompleted : PicoMediator.Abs.IEvent
@@ -49,12 +57,18 @@ M:PicoActor.Abs.Actor.StopAsync() : System.Threading.Tasks.ValueTask
 M:PicoActor.Abs.Actor.WriteOutput(string type, string data = null, string turnId = null) : void
 M:PicoActor.Abs.ActorOutputEvent..ctor(string Type, string Data, string TurnId = null) : void
 M:PicoActor.Abs.ActorSnapshot..ctor(ulong Version, byte[] Payload) : void
+M:PicoActor.Abs.ActorSnapshotHeader..ctor(ulong Version, long StreamOffset, long StreamLength, System.Collections.Generic.IReadOnlyList`1<PicoActor.Abs.ActorSnapshotSectionInfo> Sections) : void
+M:PicoActor.Abs.ActorSnapshotSection..ctor(int Kind, byte[] Payload) : void
+M:PicoActor.Abs.ActorSnapshotSectionInfo..ctor(int Kind, long Offset, long Length) : void
+M:PicoActor.Abs.ActorSnapshotSections..ctor(ulong Version, System.Collections.Generic.IReadOnlyList`1<PicoActor.Abs.ActorSnapshotSection> Sections) : void
 M:PicoActor.Abs.ConcurrencyException..ctor(System.Guid actorId, ulong expectedVersion, ulong actualVersion) : void
 M:PicoActor.Abs.DomainEventEnvelope..ctor(System.Guid ActorId, ulong Version, PicoMediator.Abs.IEvent Event) : void
 M:PicoActor.Abs.DomainEventEnvelope`1..ctor(System.Guid ActorId, ulong Version, TEvent Event) : void
 M:PicoActor.Abs.Envelope..ctor() : void
 M:PicoActor.Abs.EnvelopeSubscriberBridges.Deliver``1(PicoDI.Abs.ISvcScope scope, PicoActor.Abs.DomainEventEnvelope envelope, TEvent e, System.Threading.CancellationToken ct) : System.Threading.Tasks.ValueTask static
 M:PicoActor.Abs.EnvelopeSubscriberBridges.RegisterSubscriberBridge``1(PicoDI.Abs.ISvcContainer container) : void static
+M:PicoActor.Abs.EventLogRange..ctor(ulong End, System.Collections.Generic.IReadOnlyList`1<PicoMediator.Abs.IEvent> Events) : void
+M:PicoActor.Abs.EventLogTail..ctor(ulong End, System.Collections.Generic.IReadOnlyList`1<PicoMediator.Abs.IEvent> Events) : void
 M:PicoActor.Abs.EventSourcedActor..ctor() : void
 M:PicoActor.Abs.EventSourcedActor..ctor(PicoActor.Abs.ICommand creationCommand) : void
 M:PicoActor.Abs.EventSourcedActor.AttachPersistence(PicoActor.Abs.IEventStore eventStore, PicoActor.Abs.IDomainEventPublisher publisher) : void
@@ -91,6 +105,8 @@ M:PicoActor.Abs.IEventLogOffsetReader.OpenAtOffsetAsync(System.Guid actorId, lon
 M:PicoActor.Abs.IEventLogReader.GetVersionAsync(System.Guid actorId, System.Threading.CancellationToken ct = null) : System.Threading.Tasks.ValueTask`1<ulong> abstract
 M:PicoActor.Abs.IEventLogReader.OpenAsync(System.Guid actorId, ulong fromVersion, System.Threading.CancellationToken ct = null) : System.Threading.Tasks.ValueTask`1<PicoActor.Abs.IEventCursor> abstract
 M:PicoActor.Abs.IEventLogReader.PeekFirstAsync(System.Guid actorId, System.Threading.CancellationToken ct = null) : System.Threading.Tasks.ValueTask`1<PicoMediator.Abs.IEvent> abstract
+M:PicoActor.Abs.IEventLogTailReader.ReadRangeAsync(System.Guid actorId, ulong fromVersion, ulong toVersion, System.Threading.CancellationToken ct = null) : System.Threading.Tasks.ValueTask`1<PicoActor.Abs.EventLogRange> abstract
+M:PicoActor.Abs.IEventLogTailReader.ReadTailAsync(System.Guid actorId, int maxEvents, System.Threading.CancellationToken ct = null) : System.Threading.Tasks.ValueTask`1<PicoActor.Abs.EventLogTail> abstract
 M:PicoActor.Abs.IEventSourcedActor.CommitEvents() : void abstract
 M:PicoActor.Abs.IEventSourcedActor.ReplayEvents(System.Collections.Generic.IReadOnlyList`1<PicoMediator.Abs.IEvent> events) : void abstract
 M:PicoActor.Abs.IEventStore.AppendAsync(System.Guid actorId, ulong expectedVersion, System.Collections.Generic.IReadOnlyList`1<PicoMediator.Abs.IEvent> events) : System.Threading.Tasks.ValueTask`1<ulong> abstract
@@ -99,6 +115,10 @@ M:PicoActor.Abs.IEventStore.PeekFirstAsync(System.Guid actorId) : System.Threadi
 M:PicoActor.Abs.IEventStoreEnumerator.ListAggregateIdsAsync(string firstEventType) : System.Threading.Tasks.ValueTask`1<System.Collections.Generic.IReadOnlyList`1<System.Guid>> abstract
 M:PicoActor.Abs.IEventStoreSnapshot.LoadSnapshotAsync(System.Guid actorId, System.Threading.CancellationToken ct = null) : System.Threading.Tasks.ValueTask`1<PicoActor.Abs.ActorSnapshot> abstract
 M:PicoActor.Abs.IEventStoreSnapshot.SaveSnapshotAsync(System.Guid actorId, PicoActor.Abs.ActorSnapshot snapshot, System.Threading.CancellationToken ct = null) : System.Threading.Tasks.ValueTask abstract
+M:PicoActor.Abs.IEventStoreSnapshotSections.LoadSnapshotChunkAsync(System.Guid actorId, int kind, int chunkIndex, System.Threading.CancellationToken ct = null) : System.Threading.Tasks.ValueTask`1<byte[]> abstract
+M:PicoActor.Abs.IEventStoreSnapshotSections.LoadSnapshotHeaderAsync(System.Guid actorId, System.Threading.CancellationToken ct = null) : System.Threading.Tasks.ValueTask`1<PicoActor.Abs.ActorSnapshotHeader> abstract
+M:PicoActor.Abs.IEventStoreSnapshotSections.LoadSnapshotSectionAsync(System.Guid actorId, int kind, System.Threading.CancellationToken ct = null) : System.Threading.Tasks.ValueTask`1<byte[]> abstract
+M:PicoActor.Abs.IEventStoreSnapshotSections.SaveSnapshotAsync(System.Guid actorId, PicoActor.Abs.ActorSnapshotSections snapshot, System.Threading.CancellationToken ct = null) : System.Threading.Tasks.ValueTask abstract
 M:PicoActor.Abs.ISnapshotableActor.ReplayEventsFrom(ulong baseVersion, System.Collections.Generic.IReadOnlyList`1<PicoMediator.Abs.IEvent> events) : void abstract
 M:PicoActor.Abs.ISnapshotableActor.RestoreSnapshot(ulong version, byte[] payload) : void abstract
 M:PicoActor.Abs.SagaActor..ctor() : void
@@ -130,6 +150,17 @@ P:PicoActor.Abs.ActorSnapshot.Payload : byte[] { get; init; }
 P:PicoActor.Abs.ActorSnapshot.StreamLength : long { get; init; }
 P:PicoActor.Abs.ActorSnapshot.StreamOffset : long { get; init; }
 P:PicoActor.Abs.ActorSnapshot.Version : ulong { get; init; }
+P:PicoActor.Abs.ActorSnapshotHeader.Sections : System.Collections.Generic.IReadOnlyList`1<PicoActor.Abs.ActorSnapshotSectionInfo> { get; init; }
+P:PicoActor.Abs.ActorSnapshotHeader.StreamLength : long { get; init; }
+P:PicoActor.Abs.ActorSnapshotHeader.StreamOffset : long { get; init; }
+P:PicoActor.Abs.ActorSnapshotHeader.Version : ulong { get; init; }
+P:PicoActor.Abs.ActorSnapshotSection.Kind : int { get; init; }
+P:PicoActor.Abs.ActorSnapshotSection.Payload : byte[] { get; init; }
+P:PicoActor.Abs.ActorSnapshotSectionInfo.Kind : int { get; init; }
+P:PicoActor.Abs.ActorSnapshotSectionInfo.Length : long { get; init; }
+P:PicoActor.Abs.ActorSnapshotSectionInfo.Offset : long { get; init; }
+P:PicoActor.Abs.ActorSnapshotSections.Sections : System.Collections.Generic.IReadOnlyList`1<PicoActor.Abs.ActorSnapshotSection> { get; init; }
+P:PicoActor.Abs.ActorSnapshotSections.Version : ulong { get; init; }
 P:PicoActor.Abs.ConcurrencyException.ActorId : System.Guid { get; }
 P:PicoActor.Abs.ConcurrencyException.ActualVersion : ulong { get; }
 P:PicoActor.Abs.ConcurrencyException.ExpectedVersion : ulong { get; }
@@ -141,6 +172,10 @@ P:PicoActor.Abs.DomainEventEnvelope`1.Event : TEvent { get; init; }
 P:PicoActor.Abs.DomainEventEnvelope`1.Version : ulong { get; init; }
 P:PicoActor.Abs.Envelope.Command : PicoActor.Abs.ICommand { get; init; }
 P:PicoActor.Abs.Envelope.Tcs : System.Threading.Tasks.TaskCompletionSource`1<object> { get; init; }
+P:PicoActor.Abs.EventLogRange.End : ulong { get; init; }
+P:PicoActor.Abs.EventLogRange.Events : System.Collections.Generic.IReadOnlyList`1<PicoMediator.Abs.IEvent> { get; init; }
+P:PicoActor.Abs.EventLogTail.End : ulong { get; init; }
+P:PicoActor.Abs.EventLogTail.Events : System.Collections.Generic.IReadOnlyList`1<PicoMediator.Abs.IEvent> { get; init; }
 P:PicoActor.Abs.EventSourcedActor.CanBePassivated : bool { get; }
 P:PicoActor.Abs.EventSourcedActor.IsReplaying : bool { get; }
 P:PicoActor.Abs.EventSourcedActor.SnapshotSchema : string { get; }
@@ -166,11 +201,17 @@ P:PicoActor.Abs.SagaResumeResult.Status : PicoActor.Abs.SagaResumeStatus { get; 
 T:class PicoActor.Abs.Actor
 T:class PicoActor.Abs.ActorOutputEvent
 T:class PicoActor.Abs.ActorSnapshot
+T:class PicoActor.Abs.ActorSnapshotHeader
+T:class PicoActor.Abs.ActorSnapshotSection
+T:class PicoActor.Abs.ActorSnapshotSectionInfo
+T:class PicoActor.Abs.ActorSnapshotSections
 T:class PicoActor.Abs.ConcurrencyException
 T:class PicoActor.Abs.DomainEventEnvelope
 T:class PicoActor.Abs.DomainEventEnvelope`1
 T:class PicoActor.Abs.Envelope
 T:class PicoActor.Abs.EnvelopeSubscriberBridges
+T:class PicoActor.Abs.EventLogRange
+T:class PicoActor.Abs.EventLogTail
 T:class PicoActor.Abs.EventSourcedActor
 T:class PicoActor.Abs.SagaActor
 T:class PicoActor.Abs.SagaCompleted
@@ -190,8 +231,10 @@ T:interface PicoActor.Abs.IDomainEventSubscriber`1
 T:interface PicoActor.Abs.IEventCursor
 T:interface PicoActor.Abs.IEventLogOffsetReader
 T:interface PicoActor.Abs.IEventLogReader
+T:interface PicoActor.Abs.IEventLogTailReader
 T:interface PicoActor.Abs.IEventSourcedActor
 T:interface PicoActor.Abs.IEventStore
 T:interface PicoActor.Abs.IEventStoreEnumerator
 T:interface PicoActor.Abs.IEventStoreSnapshot
+T:interface PicoActor.Abs.IEventStoreSnapshotSections
 T:interface PicoActor.Abs.ISnapshotableActor
