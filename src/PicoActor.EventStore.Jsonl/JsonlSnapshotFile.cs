@@ -97,6 +97,260 @@ internal static class JsonlSnapshotFile
     private const int StreamOffsetOffset = 28;
     private const int CoveredPrefixWitnessOffset = 36;
 
+    // ═══════════════════════════════════════════════════════════
+    // The SEGMENTED layout (magic "PAS2"): header, directory, chunks
+    //
+    //   0   magic            4   "PAS2"
+    //   4   u64 version           the event-count version the payload covers
+    //   12  u32 sectionCount      directory entries that follow (one per SECTION CHUNK)
+    //   16  u32 reserved (0)
+    //   20  u64 streamLength      the calibration triple, the same 24 bytes the 44-byte header has
+    //   28  u64 streamOffset
+    //   36  u64 coveredPrefixWitness
+    //   44  directory: sectionCount * 24 bytes
+    //         0  i32 kind        the writer's section label
+    //         4  u32 reserved (0)
+    //         8  u64 offset      absolute file offset of this chunk
+    //         16 u64 length      byte length of this chunk
+    //       chunks: the entries' byte ranges, laid back to back (offset of entry i = end of entry i-1)
+    //
+    // A section is every entry with one Kind, in order: repeated kinds are the CHUNKS of that section.
+    // The payload is the chunks concatenated in directory order — byte-for-byte what an ActorSnapshot
+    // of the same version would have carried, so IEventStoreSnapshot.LoadSnapshotAsync reads it as
+    // before.
+    //
+    // Byte 4..12 (version) and 20..44 (the calibration triple) keep the positions they have in the
+    // 44-byte layout, so both layouts share those readers. The MAGIC is what separates them: an OLD
+    // reader checks file[..4] == "PASJ" first and answers "no snapshot" for a "PAS2" file — a full
+    // replay, the documented safe degradation of a snapshot that is only an accelerator.
+    // ═══════════════════════════════════════════════════════════
+
+    /// <summary>The SEGMENTED container's magic ("Polymorphic Actor Store JSON, v2").</summary>
+    internal static ReadOnlySpan<byte> SegmentedMagic => "PAS2"u8;
+
+    /// <summary>Bytes before the segmented directory: the same 44 as <see cref="HeaderBytes"/>.</summary>
+    internal const int SegmentedHeaderBytes = 44;
+
+    /// <summary>Bytes per segmented directory entry: 4 kind + 4 reserved + 8 offset + 8 length.</summary>
+    internal const int DirectoryEntryBytes = 24;
+
+    private const int SectionCountOffset = 12;
+    private const int SectionKindOffset = 0;
+    private const int SectionOffsetOffset = 8;
+    private const int SectionLengthOffset = 16;
+
+    /// <summary>One segmented directory entry: a section chunk's kind and its byte range in the file.</summary>
+    internal readonly record struct SegmentedSection(int Kind, long Offset, long Length);
+
+    /// <summary>
+    /// Encode ONE segmented snapshot file: the header, the directory and the section chunks, in that
+    /// order. <paramref name="calibration"/> is the CAPTURED positions and witness the append path
+    /// recorded (0 = unknown); nothing here measures the stream.
+    /// </summary>
+    internal static byte[] EncodeSegmented(
+        ulong version,
+        IReadOnlyList<ActorSnapshotSection> sections,
+        SnapshotCalibration calibration
+    )
+    {
+        ArgumentNullException.ThrowIfNull(sections);
+        ArgumentOutOfRangeException.ThrowIfNegative(calibration.StreamLength);
+        ArgumentOutOfRangeException.ThrowIfNegative(calibration.StreamOffset);
+
+        var directoryBytes = checked(sections.Count * DirectoryEntryBytes);
+        var payloadBytes = 0L;
+        foreach (var section in sections)
+        {
+            ArgumentNullException.ThrowIfNull(section);
+            ArgumentNullException.ThrowIfNull(section.Payload);
+            payloadBytes += section.Payload.Length;
+        }
+
+        var bytes = new byte[checked(SegmentedHeaderBytes + directoryBytes + (int)payloadBytes)];
+        SegmentedMagic.CopyTo(bytes);
+        BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(VersionOffset, 8), version);
+        BinaryPrimitives.WriteUInt32LittleEndian(
+            bytes.AsSpan(SectionCountOffset, 4),
+            (uint)sections.Count
+        );
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(ReservedOffset, 4), 0);
+        BinaryPrimitives.WriteUInt64LittleEndian(
+            bytes.AsSpan(StreamLengthOffset, 8),
+            (ulong)calibration.StreamLength
+        );
+        BinaryPrimitives.WriteUInt64LittleEndian(
+            bytes.AsSpan(StreamOffsetOffset, 8),
+            (ulong)calibration.StreamOffset
+        );
+        BinaryPrimitives.WriteUInt64LittleEndian(
+            bytes.AsSpan(CoveredPrefixWitnessOffset, 8),
+            calibration.CoveredPrefixWitness
+        );
+
+        var at = SegmentedHeaderBytes + directoryBytes;
+        for (var i = 0; i < sections.Count; i++)
+        {
+            var section = sections[i];
+            var entry = SegmentedHeaderBytes + i * DirectoryEntryBytes;
+            BinaryPrimitives.WriteInt32LittleEndian(
+                bytes.AsSpan(entry + SectionKindOffset, 4),
+                section.Kind
+            );
+            BinaryPrimitives.WriteUInt32LittleEndian(
+                bytes.AsSpan(entry + SectionKindOffset + 4, 4),
+                0
+            );
+            BinaryPrimitives.WriteUInt64LittleEndian(
+                bytes.AsSpan(entry + SectionOffsetOffset, 8),
+                (ulong)at
+            );
+            BinaryPrimitives.WriteUInt64LittleEndian(
+                bytes.AsSpan(entry + SectionLengthOffset, 8),
+                (ulong)section.Payload.Length
+            );
+            section.Payload.CopyTo(bytes.AsSpan(at));
+            at += section.Payload.Length;
+        }
+
+        return bytes;
+    }
+
+    /// <summary>
+    /// Decode the header and DIRECTORY of a segmented file: <paramref name="prefix"/> holds at least the
+    /// header and the directory, and <paramref name="fileLength"/> is the whole file's length, which
+    /// every entry is validated against.
+    /// <para>
+    /// False — "no snapshot", never an exception — for a bad magic, a version of 0, a section count the
+    /// file cannot hold, or an entry whose range does not fit inside the file.
+    /// </para>
+    /// </summary>
+    internal static bool TryDecodeSegmentedIndex(
+        ReadOnlySpan<byte> prefix,
+        long fileLength,
+        out ulong version,
+        out SegmentedSection[] sections,
+        out SnapshotCalibration calibration
+    )
+    {
+        version = 0;
+        sections = [];
+        calibration = SnapshotCalibration.Unknown;
+
+        if (fileLength < SegmentedHeaderBytes || prefix.Length < SegmentedHeaderBytes)
+            return false;
+        if (!prefix[..4].SequenceEqual(SegmentedMagic))
+            return false;
+
+        version = BinaryPrimitives.ReadUInt64LittleEndian(prefix[VersionOffset..][..8]);
+        if (version == 0)
+            return false;
+
+        var count = BinaryPrimitives.ReadUInt32LittleEndian(prefix[SectionCountOffset..][..4]);
+        var room = fileLength - SegmentedHeaderBytes;
+        if (count > room / DirectoryEntryBytes)
+            return false;
+
+        var directoryBytes = (long)count * DirectoryEntryBytes;
+        if (prefix.Length < SegmentedHeaderBytes + directoryBytes)
+            return false;
+
+        var entries = new SegmentedSection[count];
+        for (var i = 0; i < count; i++)
+        {
+            var entry = SegmentedHeaderBytes + (int)i * DirectoryEntryBytes;
+            var kind = BinaryPrimitives.ReadInt32LittleEndian(
+                prefix[(entry + SectionKindOffset)..][..4]
+            );
+            var offset = (long)
+                BinaryPrimitives.ReadUInt64LittleEndian(
+                    prefix[(entry + SectionOffsetOffset)..][..8]
+                );
+            var length = (long)
+                BinaryPrimitives.ReadUInt64LittleEndian(
+                    prefix[(entry + SectionLengthOffset)..][..8]
+                );
+
+            // The chunk must live in the CHUNK region (after the directory), inside the file, and its
+            // range must not overflow.
+            if (
+                offset < SegmentedHeaderBytes + directoryBytes
+                || length < 0
+                || offset < 0
+                || offset > fileLength
+                || length > fileLength - offset
+            )
+                return false;
+
+            entries[i] = new SegmentedSection(kind, offset, length);
+        }
+
+        calibration = ReadCalibration(
+            (long)BinaryPrimitives.ReadUInt64LittleEndian(prefix[StreamLengthOffset..][..8]),
+            (long)BinaryPrimitives.ReadUInt64LittleEndian(prefix[StreamOffsetOffset..][..8]),
+            BinaryPrimitives.ReadUInt64LittleEndian(prefix[CoveredPrefixWitnessOffset..][..8])
+        );
+        sections = entries;
+        return true;
+    }
+
+    /// <summary>
+    /// Decode the header of a LEGACY single-payload file from its first bytes plus its real file
+    /// length — the ancestor of <see cref="TryDecodeSegmentedIndex"/> for the 44-byte and the original
+    /// 16-byte layouts. <paramref name="payloadOffset"/> + <paramref name="payloadLength"/> is where that
+    /// layout's single payload sits: the whole payload the old readers read in one go.
+    /// </summary>
+    internal static bool TryDecodeLegacyIndex(
+        ReadOnlySpan<byte> prefix,
+        long fileLength,
+        out ulong version,
+        out int payloadOffset,
+        out long payloadLength,
+        out SnapshotCalibration calibration
+    )
+    {
+        version = 0;
+        payloadOffset = 0;
+        payloadLength = 0;
+        calibration = SnapshotCalibration.Unknown;
+
+        if (fileLength < LegacyHeaderBytes || prefix.Length < LegacyHeaderBytes)
+            return false;
+        if (!prefix[..4].SequenceEqual(Magic))
+            return false;
+
+        version = BinaryPrimitives.ReadUInt64LittleEndian(prefix[VersionOffset..][..8]);
+        if (version == 0)
+            return false;
+
+        var length = BinaryPrimitives.ReadUInt32LittleEndian(prefix[PayloadLengthOffset..][..4]);
+
+        // The CURRENT layout first: its header is longer, so "the length field equals what is left on
+        // disk" can be true of only one of the two layouts (the same test TryDecode applies).
+        if (fileLength >= HeaderBytes && fileLength - HeaderBytes == length)
+        {
+            if (prefix.Length < HeaderBytes)
+                return false;
+
+            payloadOffset = HeaderBytes;
+            payloadLength = length;
+            calibration = ReadCalibration(
+                (long)BinaryPrimitives.ReadUInt64LittleEndian(prefix[StreamLengthOffset..][..8]),
+                (long)BinaryPrimitives.ReadUInt64LittleEndian(prefix[StreamOffsetOffset..][..8]),
+                BinaryPrimitives.ReadUInt64LittleEndian(prefix[CoveredPrefixWitnessOffset..][..8])
+            );
+            return true;
+        }
+
+        if (fileLength - LegacyHeaderBytes == length)
+        {
+            payloadOffset = LegacyHeaderBytes;
+            payloadLength = length;
+            return true;
+        }
+
+        return false;
+    }
+
     /// <summary>
     /// Encode one snapshot file. <paramref name="calibration"/> is the CAPTURED positions and witness the
     /// append path recorded (0 = unknown); nothing here measures the stream.
@@ -159,6 +413,40 @@ internal static class JsonlSnapshotFile
         version = 0;
         payload = [];
         calibration = SnapshotCalibration.Unknown;
+
+        // The SEGMENTED layout first: a distinct magic, so neither decode can mistake the other's file.
+        if (file.Length >= SegmentedHeaderBytes && file[..4].SequenceEqual(SegmentedMagic))
+        {
+            var count = BinaryPrimitives.ReadUInt32LittleEndian(file[SectionCountOffset..][..4]);
+            var directoryBytes = (long)count * DirectoryEntryBytes;
+            if (directoryBytes < 0 || SegmentedHeaderBytes + directoryBytes > file.Length)
+                return false;
+
+            if (
+                !TryDecodeSegmentedIndex(
+                    file[..(SegmentedHeaderBytes + (int)directoryBytes)],
+                    file.Length,
+                    out version,
+                    out var sections,
+                    out calibration
+                )
+            )
+                return false;
+
+            var total = 0L;
+            foreach (var section in sections)
+                total += section.Length;
+
+            payload = new byte[total];
+            var at = 0;
+            foreach (var section in sections)
+            {
+                file.Slice((int)section.Offset, (int)section.Length).CopyTo(payload.AsSpan(at));
+                at += (int)section.Length;
+            }
+
+            return true;
+        }
 
         if (file.Length < LegacyHeaderBytes || !file[..4].SequenceEqual(Magic))
             return false;

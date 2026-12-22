@@ -449,12 +449,17 @@ public sealed class FileNameFormatTests
         await Assert.That(File.Exists(snapshotPath)).IsTrue();
         var bytes = await File.ReadAllBytesAsync(snapshotPath, cancellationToken);
 
-        // The container is unchanged: PASJ magic, little-endian header, raw payload — byte for byte.
-        await Assert.That(Encoding.ASCII.GetString(bytes, 0, 4)).IsEqualTo("PASJ");
+        // The container is the SEGMENTED one: PAS2 magic, little-endian header + directory, the
+        // payload as one section of kind 0 — byte for byte what the encoder says.
+        await Assert.That(Encoding.ASCII.GetString(bytes, 0, 4)).IsEqualTo("PAS2");
         await Assert
             .That(
                 bytes.SequenceEqual(
-                    JsonlSnapshotFile.Encode(snapshot.Version, payload, SnapshotCalibration.Unknown)
+                    JsonlSnapshotFile.EncodeSegmented(
+                        snapshot.Version,
+                        [new ActorSnapshotSection(0, payload)],
+                        SnapshotCalibration.Unknown
+                    )
                 )
             )
             .IsTrue();

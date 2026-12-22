@@ -139,24 +139,26 @@ public sealed class JsonlSnapshotTests
             cancellationToken
         );
 
-        // 44-byte header + the 3 payload bytes (spec 2026-11-19, D3: the header gained the two stream
-        // positions and the covered-prefix witness). The 44 is a LITERAL, not JsonlSnapshotFile.HeaderBytes:
-        // asserting the constant against itself would make this test agree with whatever the format became,
-        // which is the one thing it exists to catch.
-        await Assert.That(bytes.Length).IsEqualTo(44 + 3);
-        await Assert.That(Encoding.ASCII.GetString(bytes, 0, 4)).IsEqualTo(Magic);
+        // The SEGMENTED layout: 44-byte header + one 24-byte directory entry + the 3 payload bytes.
+        // The sizes are LITERALS, not JsonlSnapshotFile constants: asserting a constant against itself
+        // would make this test agree with whatever the format became, which is the one thing it exists
+        // to catch.
+        await Assert.That(bytes.Length).IsEqualTo(44 + 24 + 3);
+        await Assert.That(Encoding.ASCII.GetString(bytes, 0, 4)).IsEqualTo("PAS2");
         await Assert.That(bytes[4]).IsEqualTo((byte)0x08);
         await Assert.That(bytes[5]).IsEqualTo((byte)0x07);
         await Assert.That(bytes[11]).IsEqualTo((byte)0x01);
 
-        // bytes 12..16: the payload length, little-endian u32 — THE SAME POSITION the old layout used,
-        // which is what makes an old reader's "file.Length - 16 == payloadLength" check fail loudly
-        // rather than read a payload of the wrong length.
-        await Assert.That(bytes[12]).IsEqualTo((byte)3);
+        // bytes 12..16: the SECTION COUNT (one, the single section the ActorSnapshot form is written as),
+        // in the byte range the old layout put payloadLength in. An old reader asks this same u32 as
+        // "payloadLength": 71 - 16 == 1 is false, so it answers "no snapshot" — the documented safe
+        // degradation rather than reading a payload of the wrong length.
+        await Assert.That(bytes[12]).IsEqualTo((byte)1);
         await Assert.That(bytes[13]).IsEqualTo((byte)0);
+        await Assert.That(bytes.Length - 16).IsNotEqualTo(1);
 
         // No stream appended for this id, so the store knows no position and witnessed no prefix: 0 =
-        // "unknown" in all three calibration fields.
+        // "unknown" in all three calibration fields (the same offsets the 44-byte layout used).
         await Assert.That(bytes[16]).IsEqualTo((byte)0); // reserved, 4 bytes
         await Assert.That(bytes[19]).IsEqualTo((byte)0);
         await Assert.That(bytes[20]).IsEqualTo((byte)0); // stream length, 8 bytes
@@ -166,7 +168,17 @@ public sealed class JsonlSnapshotTests
         await Assert.That(bytes[36]).IsEqualTo((byte)0); // covered-prefix witness, 8 bytes
         await Assert.That(bytes[43]).IsEqualTo((byte)0);
 
-        await Assert.That(bytes[44]).IsEqualTo((byte)0xAA);
+        // The directory entry at 44: kind 0 (i32, little-endian), 4 reserved bytes, offset 68
+        // (44 + 24, the first byte after the directory), length 3 — both u64 little-endian.
+        await Assert.That(bytes[44]).IsEqualTo((byte)0);
+        await Assert.That(bytes[47]).IsEqualTo((byte)0);
+        await Assert.That(bytes[48]).IsEqualTo((byte)0); // reserved
+        await Assert.That(bytes[52]).IsEqualTo((byte)68); // offset, low byte
+        await Assert.That(bytes[59]).IsEqualTo((byte)0);
+        await Assert.That(bytes[60]).IsEqualTo((byte)3); // length, low byte
+        await Assert.That(bytes[67]).IsEqualTo((byte)0);
+
+        await Assert.That(bytes[68]).IsEqualTo((byte)0xAA);
     }
 
     [Test, Timeout(15000)]

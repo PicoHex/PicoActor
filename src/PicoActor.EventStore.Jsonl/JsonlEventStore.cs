@@ -68,7 +68,9 @@ public sealed class JsonlEventStore<TEventBase>
         IEventLogReader,
         IEventLogOffsetReader,
         IEventStoreEnumerator,
-        IEventStoreSnapshot
+        IEventStoreSnapshot,
+        IEventStoreSnapshotSections,
+        IEventLogTailReader
     where TEventBase : class, IEvent
 {
     // The name grammar lives in JsonlNames: one spelling of the suffix for the store and the
@@ -85,6 +87,8 @@ public sealed class JsonlEventStore<TEventBase>
 
     private readonly string _root;
     private readonly string _snapshotRoot;
+    private readonly string _markRoot;
+    private readonly ConcurrentDictionary<Guid, ulong> _markBuckets = new();
     private readonly JsonlEventStoreOptions _options;
     private readonly ILogger? _logger;
     private readonly JsonlLockTable _locks;
@@ -190,6 +194,7 @@ public sealed class JsonlEventStore<TEventBase>
         // "data" name the same stream and the same -snapshots sibling.
         _root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootDirectory));
         _snapshotRoot = _root + "-snapshots";
+        _markRoot = _root + "-marks";
         _locks = new JsonlLockTable(options.MaxAggregateLocks);
         _options = options;
         _logger = options.Logger;
@@ -551,6 +556,11 @@ public sealed class JsonlEventStore<TEventBase>
             // AFTER this version starts. A File.Length read later — at snapshot time — would be a
             // different number as soon as one more append landed, so it is never used.
             _tailOffsets[actorId] = (version, stream.Position);
+
+            // The tail mark: (version, byte length, witness) so a later tail read learns the stream's
+            // event count without counting every line. Written at most every MarkStride events (and on
+            // the first append of this instance), validated on read, and never allowed to fail an append.
+            UpdateTailMark(actorId, streamPath, version, stream.Position);
 
             // The prefix is fixed at CREATION: the map learns it once the bytes are on disk, so an id
             // that is later recreated keeps pointing at the file its first event named. It learns
@@ -1328,9 +1338,311 @@ public sealed class JsonlEventStore<TEventBase>
             }
         }
 
-        var bytes = JsonlSnapshotFile.Encode(snapshot.Version, snapshot.Payload, calibration);
+        // ONE section: the payload is the same bytes, and the segmented layout gives it a directory
+        // a reader can look up without reading the payload (kind 0 is what an old snapshot also reads
+        // back as — see ActorSnapshotHeader.LegacySectionKind).
+        var bytes = JsonlSnapshotFile.EncodeSegmented(
+            snapshot.Version,
+            [new ActorSnapshotSection(ActorSnapshotHeader.LegacySectionKind, snapshot.Payload)],
+            calibration
+        );
         JsonlSnapshotFile.WriteAtomic(SnapshotPathFor(actorId), bytes);
         return default;
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The payload is the sections concatenated in order — the same bytes <see cref="SaveSnapshotAsync(Guid, ActorSnapshot, CancellationToken)"/>
+    /// would write — and the sections are COPIED into the encoded file before this returns.
+    /// </remarks>
+    public ValueTask SaveSnapshotAsync(
+        Guid actorId,
+        ActorSnapshotSections snapshot,
+        CancellationToken ct = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(snapshot.Sections);
+        ct.ThrowIfCancellationRequested();
+
+        foreach (var section in snapshot.Sections)
+            ArgumentNullException.ThrowIfNull(section);
+
+        // Same calibration rule as the single-payload save: only a position THIS store's append path
+        // recorded for THIS version is attached; anything else is 0 = "unknown", and the rebuild scans.
+        var calibration =
+            _tailOffsets.TryGetValue(actorId, out var tail) && tail.Version == snapshot.Version
+                ? CaptureCalibration(actorId, tail.Offset)
+                : SnapshotCalibration.Unknown;
+
+        var payloadBytes = 0L;
+        foreach (var section in snapshot.Sections)
+            payloadBytes += section.Payload.Length;
+
+        if (calibration.StreamOffset == 0 && payloadBytes > 0)
+        {
+            try
+            {
+                _logger?.Info(
+                    $"Snapshot for aggregate '{actorId:D}' v{snapshot.Version} was written WITHOUT "
+                        + "calibration: this store did not append that version, so a rebuild will count "
+                        + "the stream's lines instead of seeking to the snapshot. Write snapshots through "
+                        + "the store instance that appended the events."
+                );
+            }
+            catch (Exception)
+            {
+                // silent: a log sink's failure must not fail a snapshot write.
+            }
+        }
+
+        var bytes = JsonlSnapshotFile.EncodeSegmented(
+            snapshot.Version,
+            snapshot.Sections,
+            calibration
+        );
+        JsonlSnapshotFile.WriteAtomic(SnapshotPathFor(actorId), bytes);
+        return default;
+    }
+
+    /// <inheritdoc/>
+    public async ValueTask<ActorSnapshotHeader?> LoadSnapshotHeaderAsync(
+        Guid actorId,
+        CancellationToken ct = default
+    )
+    {
+        ct.ThrowIfCancellationRequested();
+
+        var path = SnapshotPathFor(actorId);
+        if (!File.Exists(path))
+            return null;
+
+        try
+        {
+            await using var stream = OpenSnapshotRead(path);
+            var header = ReadSnapshotHeader(stream);
+            return header;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger?.Warning($"Ignoring unreadable snapshot '{path}': {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <inheritdoc/>
+    public async ValueTask<byte[]?> LoadSnapshotSectionAsync(
+        Guid actorId,
+        int kind,
+        CancellationToken ct = default
+    )
+    {
+        ct.ThrowIfCancellationRequested();
+
+        var path = SnapshotPathFor(actorId);
+        if (!File.Exists(path))
+            return null;
+
+        try
+        {
+            await using var stream = OpenSnapshotRead(path);
+            var header = ReadSnapshotHeader(stream);
+            if (header is null)
+                return null;
+
+            var total = 0L;
+            var found = false;
+            foreach (var section in header.Sections)
+            {
+                if (section.Kind == kind)
+                {
+                    total += section.Length;
+                    found = true;
+                }
+            }
+
+            // No entry of that kind is "no such section" (null) — distinct from a section that exists
+            // and is legitimately empty (an empty array).
+            if (!found)
+                return null;
+
+            var result = new byte[total];
+            var at = 0;
+            foreach (var section in header.Sections)
+            {
+                if (section.Kind != kind)
+                    continue;
+
+                ReadExactly(stream, section.Offset, result.AsSpan(at, (int)section.Length));
+                at += (int)section.Length;
+            }
+
+            return result;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger?.Warning($"Ignoring unreadable snapshot section '{path}': {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <inheritdoc/>
+    public async ValueTask<byte[]?> LoadSnapshotChunkAsync(
+        Guid actorId,
+        int kind,
+        int chunkIndex,
+        CancellationToken ct = default
+    )
+    {
+        ct.ThrowIfCancellationRequested();
+
+        if (chunkIndex < 0)
+            return null;
+
+        var path = SnapshotPathFor(actorId);
+        if (!File.Exists(path))
+            return null;
+
+        try
+        {
+            await using var stream = OpenSnapshotRead(path);
+            var header = ReadSnapshotHeader(stream);
+            if (header is null)
+                return null;
+
+            var seen = 0;
+            foreach (var section in header.Sections)
+            {
+                if (section.Kind != kind)
+                    continue;
+
+                if (seen++ != chunkIndex)
+                    continue;
+
+                var chunk = new byte[section.Length];
+                ReadExactly(stream, section.Offset, chunk);
+                return chunk;
+            }
+
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger?.Warning($"Ignoring unreadable snapshot chunk '{path}': {ex.Message}");
+            return null;
+        }
+    }
+
+    private static FileStream OpenSnapshotRead(string path) =>
+        new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 4096, FileOptions.None);
+
+    /// <summary>Read <paramref name="destination"/>.Length bytes at <paramref name="offset"/>.</summary>
+    private static void ReadExactly(FileStream stream, long offset, Span<byte> destination)
+    {
+        stream.Position = offset;
+        var read = 0;
+        while (read < destination.Length)
+        {
+            var chunk = stream.Read(destination[read..]);
+            if (chunk <= 0)
+                throw new IOException(
+                    "The snapshot file ended before its directory said it would."
+                );
+            read += chunk;
+        }
+    }
+
+    /// <summary>
+    /// Read the header and directory of the snapshot file <paramref name="stream"/> points at, or
+    /// <see langword="null"/> when the bytes do not describe a snapshot this store can act on.
+    /// <para>
+    /// Only the header and the directory are read — never the payload: a segmented file's directory
+    /// is a few dozen bytes per section, and a LEGACY single-payload file reports its payload as one
+    /// entry of <see cref="ActorSnapshotHeader.LegacySectionKind"/> without reading those bytes either.
+    /// </para>
+    /// </summary>
+    private static ActorSnapshotHeader? ReadSnapshotHeader(FileStream stream)
+    {
+        var fileLength = stream.Length;
+        if (fileLength < 4)
+            return null;
+
+        var head = new byte[Math.Min(fileLength, JsonlSnapshotFile.SegmentedHeaderBytes)];
+        ReadExactly(stream, 0, head);
+
+        // The SEGMENTED layout: header, directory, chunks. Read the directory (and only it) next.
+        if (head.AsSpan(0, 4).SequenceEqual(JsonlSnapshotFile.SegmentedMagic))
+        {
+            if (fileLength < JsonlSnapshotFile.SegmentedHeaderBytes)
+                return null;
+
+            var count = BinaryPrimitives.ReadUInt32LittleEndian(head.AsSpan(12, 4));
+            var room = fileLength - JsonlSnapshotFile.SegmentedHeaderBytes;
+            if (count > room / JsonlSnapshotFile.DirectoryEntryBytes)
+                return null;
+
+            var directoryBytes = (long)count * JsonlSnapshotFile.DirectoryEntryBytes;
+            var prefix = new byte[JsonlSnapshotFile.SegmentedHeaderBytes + directoryBytes];
+            head.CopyTo(prefix, 0);
+            if (directoryBytes > 0)
+                ReadExactly(
+                    stream,
+                    JsonlSnapshotFile.SegmentedHeaderBytes,
+                    prefix.AsSpan(JsonlSnapshotFile.SegmentedHeaderBytes)
+                );
+
+            if (
+                !JsonlSnapshotFile.TryDecodeSegmentedIndex(
+                    prefix,
+                    fileLength,
+                    out var version,
+                    out var sections,
+                    out var calibration
+                )
+            )
+                return null;
+
+            var infos = new ActorSnapshotSectionInfo[sections.Length];
+            for (var i = 0; i < sections.Length; i++)
+                infos[i] = new ActorSnapshotSectionInfo(
+                    sections[i].Kind,
+                    sections[i].Offset,
+                    sections[i].Length
+                );
+
+            return new ActorSnapshotHeader(
+                version,
+                calibration.StreamOffset,
+                calibration.StreamLength,
+                infos
+            );
+        }
+
+        // A LEGACY single-payload file: one section of the payload, no directory on disk.
+        if (
+            !JsonlSnapshotFile.TryDecodeLegacyIndex(
+                head,
+                fileLength,
+                out var legacyVersion,
+                out var payloadOffset,
+                out var payloadLength,
+                out var legacyCalibration
+            )
+        )
+            return null;
+
+        return new ActorSnapshotHeader(
+            legacyVersion,
+            legacyCalibration.StreamOffset,
+            legacyCalibration.StreamLength,
+            [
+                new ActorSnapshotSectionInfo(
+                    ActorSnapshotHeader.LegacySectionKind,
+                    payloadOffset,
+                    payloadLength
+                ),
+            ]
+        );
     }
 
     /// <summary>
@@ -1488,6 +1800,213 @@ public sealed class JsonlEventStore<TEventBase>
     }
 
     // ── Internals ───────────────────────────────────────────────────────────────────────────────
+
+    // ═══════════════════════════════════════════════════════════
+    // Cheap TAIL / RANGE reads (IEventLogTailReader)
+    // ═══════════════════════════════════════════════════════════
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The stream length is taken from a verified TAIL MARK when one exists (a bounded count of the lines
+    /// after the mark), otherwise from the usual byte scan. The events are found by walking the file from
+    /// its END — the cost follows the lines after the requested ones, not the bytes before them.
+    /// </remarks>
+    public async ValueTask<EventLogTail?> ReadTailAsync(
+        Guid actorId,
+        int maxEvents,
+        CancellationToken ct = default
+    )
+    {
+        if (maxEvents <= 0)
+            throw new ArgumentOutOfRangeException(
+                nameof(maxEvents),
+                maxEvents,
+                "maxEvents must be positive."
+            );
+
+        ct.ThrowIfCancellationRequested();
+
+        var path = ExistingPathFor(actorId);
+        if (path is null)
+            return null;
+
+        await using var stream = OpenRead(path);
+        var end = StreamEnd(stream, path, actorId);
+        if (end == 0)
+            return new EventLogTail(0, []);
+
+        var take = Math.Min((ulong)maxEvents, end);
+        var first = end - take + 1;
+        var offset =
+            first <= 1 ? 0 : JsonlReverseScan.FindVersionStart(stream, stream.Length, end, first);
+
+        stream.Position = offset;
+        var events = await ReadEventsAtAsync(stream, path, first, take, ct).ConfigureAwait(false);
+        return new EventLogTail(end, events);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Finding where <paramref name="fromVersion"/> starts is the one cost this can still be asked to
+    /// pay: a version near the END is reached by the backward walk, a version near the START by the
+    /// existing forward byte scan (no JSON validation either way) — whichever side is closer. The range
+    /// itself is then deserialized straight from that offset.
+    /// </remarks>
+    public async ValueTask<EventLogRange?> ReadRangeAsync(
+        Guid actorId,
+        ulong fromVersion,
+        ulong toVersion,
+        CancellationToken ct = default
+    )
+    {
+        if (fromVersion == 0)
+            throw new ArgumentOutOfRangeException(
+                nameof(fromVersion),
+                fromVersion,
+                "fromVersion is 1-based."
+            );
+
+        ct.ThrowIfCancellationRequested();
+
+        var path = ExistingPathFor(actorId);
+        if (path is null)
+            return null;
+
+        await using var stream = OpenRead(path);
+        var end = StreamEnd(stream, path, actorId);
+
+        if (toVersion < fromVersion || fromVersion > end)
+            return new EventLogRange(end, []);
+
+        var last = Math.Min(toVersion, end);
+        var count = last - fromVersion + 1;
+        var offset =
+            fromVersion <= 1 ? 0
+            : end - fromVersion <= fromVersion
+                ? JsonlReverseScan.FindVersionStart(stream, stream.Length, end, fromVersion)
+            : ForwardStart(stream, fromVersion);
+
+        stream.Position = offset;
+        var events = await ReadEventsAtAsync(stream, path, fromVersion, count, ct)
+            .ConfigureAwait(false);
+        return new EventLogRange(end, events);
+    }
+
+    /// <summary>The byte offset at which <paramref name="fromVersion"/> starts by a forward byte scan.</summary>
+    private static long ForwardStart(FileStream stream, ulong fromVersion)
+    {
+        stream.Position = 0;
+        return JsonlLines.Scan(stream, fromVersion).Offset;
+    }
+
+    /// <summary>
+    /// Read <paramref name="count"/> events starting at <paramref name="firstVersion"/>, from wherever
+    /// <paramref name="stream"/> currently sits — the SAME line reader an offset cursor uses, bounded by
+    /// the count rather than by the end of the file.
+    /// </summary>
+    private async ValueTask<List<IEvent>> ReadEventsAtAsync(
+        FileStream stream,
+        string path,
+        ulong firstVersion,
+        ulong count,
+        CancellationToken ct
+    )
+    {
+        var events = new List<IEvent>((int)Math.Min(count, 1024));
+        if (count == 0)
+            return events;
+
+        var cursor = new JsonlCursor(
+            stream,
+            ulong.MaxValue,
+            count,
+            firstVersion,
+            line => DeserializeLine(line, path),
+            () => ReportTornTail(path)
+        );
+        while (await cursor.MoveNextAsync(ct).ConfigureAwait(false))
+            events.Add(cursor.Current);
+
+        return events;
+    }
+
+    /// <summary>
+    /// The stream's event count (<c>End</c>), from a verified TAIL MARK when one exists, otherwise from
+    /// the usual byte scan. A mark is believed only after the same two checks a snapshot calibration
+    /// passes: the recorded length is a line boundary inside the file, and the prefix before it still
+    /// hashes to the recorded witness. A refused mark costs a scan, never a wrong count.
+    /// </summary>
+    private ulong StreamEnd(FileStream stream, string path, Guid actorId)
+    {
+        if (
+            JsonlTailMark.TryRead(MarkPathFor(actorId), out var mark)
+            && TrustedTailMark(stream, path, mark)
+        )
+        {
+            // Everything before the mark's length is vouched for; only the tail after it is counted —
+            // normally nothing, because the mark is written by the last append that crossed the stride.
+            stream.Position = mark.Length;
+            var tail = ScanStream(stream, fromVersion: 1, path);
+            return mark.Version + tail.Count;
+        }
+
+        // A refused mark leaves the stream wherever its own probe read to: the scan must start at 0.
+        stream.Position = 0;
+        return ScanStream(stream, fromVersion: 1, path).Count;
+    }
+
+    /// <summary>
+    /// Can this tail mark still be believed of <paramref name="stream"/>? The same two questions a
+    /// snapshot calibration has to answer: the recorded length is a line boundary INSIDE the file (a
+    /// truncated stream fails here), and the prefix before it still hashes to the recorded witness (a
+    /// prefix rewritten into another history fails here).
+    /// </summary>
+    private static bool TrustedTailMark(FileStream stream, string path, JsonlTailMark.Mark mark)
+    {
+        if (mark.Length > stream.Length)
+            return false;
+
+        if (mark.Length > 0)
+        {
+            stream.Position = mark.Length - 1;
+            if (stream.ReadByte() != JsonlLines.NewLine)
+                return false;
+        }
+
+        return CoveredPrefixWitness(path, mark.Length) == mark.Witness;
+    }
+
+    private string MarkPathFor(Guid actorId) =>
+        Path.Combine(_markRoot, actorId.ToString("D") + ".mark");
+
+    /// <summary>
+    /// Write the tail mark when <paramref name="version"/> crossed a <see cref="JsonlTailMark.MarkStride"/>
+    /// boundary (or this instance has not written one for the aggregate yet). Best effort: a mark is an
+    /// accelerator and a failed write must not fail the append that just succeeded.
+    /// </summary>
+    private void UpdateTailMark(Guid actorId, string streamPath, ulong version, long position)
+    {
+        var bucket = version / JsonlTailMark.MarkStride;
+        if (_markBuckets.TryGetValue(actorId, out var known) && known == bucket)
+            return;
+
+        try
+        {
+            if (position <= 0)
+                return;
+
+            var witness = CoveredPrefixWitness(streamPath, position);
+            if (witness == 0)
+                return; // "could not be measured" — no mark, so reads take the scan path
+
+            JsonlTailMark.Write(MarkPathFor(actorId), version, position, witness);
+            _markBuckets[actorId] = bucket;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // silent: losing the accelerator is not a failed append.
+        }
+    }
 
     /// <summary>
     /// The ONE place a read handle is opened, and therefore the one place
