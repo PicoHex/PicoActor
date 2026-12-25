@@ -92,13 +92,15 @@
     <PackageVersion Include="PicoActor.EventStore.InMemory" Version="$(Version)" />
     <PackageVersion Include="PicoActor.EventStore.Jsonl" Version="$(Version)" />
     <!-- Source generators (PicoActor.Gen) and generator tests.
-         5.9.* — the fix segment floats, the 5.9 band does not: a 5.10 would move the
-         generator onto a compiler API the pinned SDK does not ship. -->
-    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.9.*" />
+         5.12.* — the fix segment floats, the 5.12 band does not: the generator must match the
+         compiler the pinned SDK ships (11.0.100 -> Roslyn 5.12.0). A newer band (5.13.0 is on
+         the feed) declares a compiler this SDK cannot load: every project fails CS9057 and the
+         generator is skipped. Move the band only together with the SDK. -->
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.*" />
     <!-- Packing: 11.0.* (fix segment floats) -->
     <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="11.0.*" />
-    <!-- Tests: 1.83.* (fix segment floats). A newer minor of TUnit changes its API,
-         so 1.83 is the ceiling until someone opens a PR for the next band. -->
-    <PackageVersion Include="TUnit" Version="1.83.*" />
+    <!-- Tests: 1.95.* (fix segment floats). A newer minor of TUnit changes its API,
+         so 1.95 is the ceiling until someone opens a PR for the next band. -->
+    <PackageVersion Include="TUnit" Version="1.95.*" />
   </ItemGroup>
 </Project>
