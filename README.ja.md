@@ -485,6 +485,37 @@ var system = new ActorSystem(new ActorSystemOptions
 - 可観測性: `SweepIdleActorsAsync()`、`PassivatedCount`、`ReactivatedCount`、
   および再構築ごとにリプレイしたイベント数を示すログ行。
 
+### 終端イベント（EventSourcedActor）
+
+`SagaActor` の終端状態はフレームワークのイベントから来る。通常の
+`EventSourcedActor` も自分の終端を宣言できる：ストリームを終えるイベント型に
+`ITerminalEvent` を実装する、または条件付きのルールなら `IsTerminalEvent(IEvent)` を
+オーバーライドする（例：*最終* の結果だけがセッションを終える）。何も宣言しなければ
+挙動は従来どおり。
+
+```csharp
+public sealed record ChatTurnEnded(string Reason) : IEvent, ITerminalEvent;
+
+// 条件付きの場合：
+protected override bool IsTerminalEvent(IEvent e) => e is SessionOutcome o && o.IsFinal;
+```
+
+終端イベントが適用されると（ライブでもリプレイでも）：
+
+- **終端イベントは、そのストリームの最後のイベントである** — その後の `RaiseEvent`
+  （同じバッチ内も含む）は例外を投げる。後から届くコマンドは拒否される
+  （`AskAsync` は `InvalidOperationException("Actor {id} already terminated.")` で失敗、
+  `Send` は黙って破棄）；
+- アクターは **自動停止** し、レジストリから外れる；
+- **`GetAsync` は決して復活させない** — 終端済みストリームのリビルドは `null` を返す
+  （最後のイベントで判定。スナップショットがそこを飛び越していても）；
+- 終端のフラッシュはスナップショットを書かない；
+- インスタンスの `IsTerminal` は true（リプレイで復元 — ストリームが事実）。
+
+最後のイベントで判定するので、スイープは「最後のイベントが終端 ⇒ そのストリームは終端済み」
+を使える — kind ごとの表もインデックスも不要：id を列挙
+（`IEventStoreEnumerator`）＋最後のイベントを読む（`IEventLogTailReader.ReadTailAsync(id, 1)`）。
+
 ### SagaActor（有限ライフタイムのコーディネーター）
 
 `SagaActor extends EventSourcedActor` —— ライフサイクルが有限の集約間操作向けです。メールボックスが永久に動作し続ける通常の EventSourcedActor と異なり、SagaActor はフレームワークが終端イベントを永続化した後**自動的に停止**します。

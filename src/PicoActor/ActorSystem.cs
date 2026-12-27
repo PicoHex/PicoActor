@@ -223,6 +223,13 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
                 // Cleanup only: the documented exception must be the one the caller sees.
             }
 
+            // Terminal at creation: the creation command itself raised the stream's terminal event,
+            // so the actor auto-stopped and left the registry BY DESIGN. Its Id is the useful handle
+            // (the same rule ResolveAfterInitialization uses for a saga that completed during a
+            // lookup) — the caller learns the stream is over, not that creation failed.
+            if (actor is EventSourcedActor { IsTerminal: true } terminalCreated)
+                return (T)(IActor)terminalCreated;
+
             throw new InvalidOperationException(
                 $"Actor {id} was stopped during initialization; it is not registered."
             );
@@ -302,11 +309,13 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
             // The actor is already constructed (_loopTask started, gate not released) —
             // without cleanup it leaks; without the discarded marker, StopAsync releasing
             // the gate would let partially replayed state run OnReadyAsync (including saga resume).
+            bool snapshotCoversStream;
             try
             {
                 // Snapshot-accelerated when the store and the aggregate both support it;
-                // the full replay is the fallback, never a worse path than before.
-                await RestoreOrReplayAsync(actor, events).ConfigureAwait(false);
+                // the full replay is the fallback, never a worse path before.
+                snapshotCoversStream = await RestoreOrReplayAsync(actor, events)
+                    .ConfigureAwait(false);
             }
             catch
             {
@@ -314,7 +323,8 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
                 throw;
             }
 
-            return await FinishRebuildAsync<T>(actor, id).ConfigureAwait(false);
+            return await FinishRebuildAsync<T>(actor, id, snapshotCoversStream)
+                .ConfigureAwait(false);
         }
         finally
         {
@@ -337,13 +347,33 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
     /// time" true for both paths.
     /// </para>
     /// </summary>
-    private async ValueTask<T?> FinishRebuildAsync<T>(ActorBase actor, Guid id)
+    private async ValueTask<T?> FinishRebuildAsync<T>(
+        ActorBase actor,
+        Guid id,
+        bool snapshotCoversStream = false
+    )
         where T : IActor
     {
         var es = (IEventSourcedActor)actor;
 
-        // Terminal events that already existed before the rebuild (Completed/Failed) → do not resurrect
-        if (actor is SagaActor saga && (saga.IsCompleted || saga.IsFailed))
+        // A stream that is already TERMINAL must not be resurrected — the terminal event is the LAST
+        // event of its stream (ITerminalEvent / EventSourcedActor.IsTerminalEvent; a saga's own
+        // Completed/Failed is the same judgement). Two ways the terminal is known:
+        //   · replay-derived: the terminal event was applied during the replay (IsTerminal);
+        //   · snapshot-derived: a snapshot restored PAST the terminal event and the replay saw no
+        //     event at all after it — the one case the replay cannot decide. Then the stream's LAST
+        //     event decides, read through IEventLogTailReader (one event, from the end of the file):
+        //     the same authority a sweep trusts.
+        if (
+            actor is EventSourcedActor terminal
+            && (
+                terminal.IsTerminal
+                || (
+                    snapshotCoversStream
+                    && await TailSaysTerminalAsync(terminal, id).ConfigureAwait(false)
+                )
+            )
+        )
         {
             await actor.StopAsync().ConfigureAwait(false);
             return default;
@@ -550,6 +580,7 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
 
         var es = (IEventSourcedActor)actor;
         Exception? failure = null;
+        var snapshotUsed = false;
 
         // Same cleanup contract as the LoadAsync path: any failure after the actor exists
         // discards it (MarkDiscarded + StopAsync) before the exception reaches the caller.
@@ -565,6 +596,7 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
                 && TryApplySnapshot(snap, snapshot, end, out failure)
             )
             {
+                snapshotUsed = true;
                 snap.ReplayEventsFrom(v, tail);
                 TryLog(l =>
                     l.Info(
@@ -604,7 +636,11 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
             throw;
         }
 
-        return await FinishRebuildAsync<T>(actor, id).ConfigureAwait(false);
+        // The tail check above is only paid when the snapshot covered the WHOLE stream (no event was
+        // replayed after it): with a replayed tail the last event was applied and IsTerminal already
+        // answers.
+        return await FinishRebuildAsync<T>(actor, id, snapshotUsed && tail.Count == 0)
+            .ConfigureAwait(false);
     }
 
     /// <summary>
@@ -727,7 +763,10 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
     /// fatal aggregate fault a full replay would hit, and the caller's cleanup path owns it.
     /// </para>
     /// </summary>
-    private async ValueTask RestoreOrReplayAsync(ActorBase actor, IReadOnlyList<IEvent> events)
+    private async ValueTask<bool> RestoreOrReplayAsync(
+        ActorBase actor,
+        IReadOnlyList<IEvent> events
+    )
     {
         var es = (IEventSourcedActor)actor;
 
@@ -737,7 +776,7 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
         )
         {
             es.ReplayEvents(events);
-            return;
+            return false;
         }
 
         // Reading the snapshot is part of the same degradation contract as applying it: an
@@ -756,7 +795,7 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
                 )
             );
             es.ReplayEvents(events);
-            return;
+            return false;
         }
 
         // Version 0 describes nothing, and a version beyond the end of the stream belongs to a
@@ -771,7 +810,7 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
                     )
                 );
             es.ReplayEvents(events);
-            return;
+            return false;
         }
 
         var baseVersion = snapshot!.Version;
@@ -788,6 +827,43 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
                     + $"replayed {tail.Count} of {events.Count} events"
             )
         );
+
+        // The caller's question: did the snapshot cover the WHOLE stream (nothing left to replay)?
+        return tail.Count == 0;
+    }
+
+    /// <summary>
+    /// Does the stream's LAST event terminate it? The same test a reader that trusts "last event is
+    /// terminal ⇒ stream is terminal" uses — asked only when a snapshot restored the WHOLE stream,
+    /// because then the snapshot may cover the terminal event (the replay never saw it and the
+    /// replay-derived terminal alone would resurrect the actor). Read from the END through
+    /// <see cref="IEventLogTailReader"/>: one event, not a scan of the stream.
+    /// <para>
+    /// A store that declares no tail reader, and a tail read that fails, both degrade to "not
+    /// terminal by this test" — a warning, never a failed rebuild. A terminal flush writes no
+    /// snapshot, so a snapshot that covers a terminal event can only predate this feature.
+    /// </para>
+    /// </summary>
+    private async ValueTask<bool> TailSaysTerminalAsync(EventSourcedActor actor, Guid id)
+    {
+        if (_eventStore is not IEventLogTailReader tailReader)
+            return false;
+
+        try
+        {
+            var tail = await tailReader.ReadTailAsync(id, 1).ConfigureAwait(false);
+            return tail is { Events.Count: 1 } && actor.EvaluateTerminalEvent(tail.Events[0]);
+        }
+        catch (Exception ex)
+        {
+            TryLog(l =>
+                l.Warning(
+                    $"Actor {actor.GetType().Name} {id}: terminal tail check failed "
+                        + $"({ex.Message}); replay-derived terminal state only"
+                )
+            );
+            return false;
+        }
     }
 
     /// <summary>
@@ -846,9 +922,10 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
         if (_registry.TryGetValue(id, out var current))
             return current is T typed ? typed : default;
 
-        return actor is SagaActor { IsCompleted: true } or SagaActor { IsFailed: true }
-            ? (T)(IActor)actor
-            : default;
+        // Terminal actors are unregistered BY DESIGN: a saga that completed during the lookup's own
+        // init (a resume), or any EventSourcedActor whose terminal event was produced by its init.
+        // The caller reads the final state from the instance.
+        return actor is EventSourcedActor { IsTerminal: true } ? (T)(IActor)actor : default;
     }
 
     /// <summary>

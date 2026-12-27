@@ -509,6 +509,37 @@ var system = new ActorSystem(new ActorSystemOptions
 - Beobachtbarkeit: `SweepIdleActorsAsync()`, `PassivatedCount`, `ReactivatedCount`,
   und eine Log-Zeile pro Neuaufbau mit der Anzahl der abgespielten Ereignisse.
 
+### Terminale Events (EventSourcedActor)
+
+Der Terminalzustand von `SagaActor` kommt aus Framework-Events; ein gewöhnlicher
+`EventSourcedActor` kann seinen eigenen deklarieren: `ITerminalEvent` am Event-Typ
+implementieren, der den Stream beendet, oder `IsTerminalEvent(IEvent)` für eine
+bedingte Regel überschreiben (z. B. nur ein *finales* Ergebnis beendet die Session).
+Nichts zu deklarieren lässt den Actor genau wie zuvor.
+
+```csharp
+public sealed record ChatTurnEnded(string Reason) : IEvent, ITerminalEvent;
+
+// oder bedingt:
+protected override bool IsTerminalEvent(IEvent e) => e is SessionOutcome o && o.IsFinal;
+```
+
+Sobald das Terminal-Event angewendet wird (live oder beim Replay):
+
+- **das Terminal-Event ist das LETZTE Event seines Streams** — ein `RaiseEvent`
+  danach (auch im selben Batch) wirft; danach ankommende Befehle werden abgelehnt
+  (`AskAsync` scheitert mit `InvalidOperationException("Actor {id} already terminated.")`,
+  ein `Send` wird verworfen);
+- der Actor **stoppt automatisch** und verlässt die Registry;
+- **`GetAsync` belebt ihn nie wieder** — ein Rebuild eines Terminal-Streams antwortet
+  `null` (das letzte Event entscheidet, auch wenn ein Snapshot darüber hinweg restorete);
+- ein Terminal-Flush schreibt keinen Snapshot;
+- `IsTerminal` der Instanz ist true (durch Replay wiederhergestellt — der Stream ist die Tatsache).
+
+Weil das letzte Event entscheidet, kann ein Sweep „letztes Event ist terminal" als
+„dieser Stream ist terminal" lesen — keine Tabelle pro Kind, kein Index: Ids enumerieren
+(`IEventStoreEnumerator`) + das letzte Event lesen (`IEventLogTailReader.ReadTailAsync(id, 1)`).
+
 ### SagaActor (Koordinator mit endlicher Lebensdauer)
 
 `SagaActor extends EventSourcedActor` — für aggregatübergreifende Operationen mit endlichem Lebenszyklus. Anders als ein gewöhnlicher EventSourcedActor, dessen Mailbox ewig läuft, stoppt ein SagaActor sich **selbsttätig**, nachdem das Framework sein Terminal-Ereignis persistiert hat.

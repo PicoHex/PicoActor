@@ -93,6 +93,13 @@ public abstract class SagaActor : EventSourcedActor
     /// </summary>
     protected abstract ValueTask ResumeAsync();
 
+    /// <summary>
+    /// The framework terminal events ARE a saga's terminal — the same judgement every
+    /// <see cref="EventSourcedActor"/> uses (see <see cref="EventSourcedActor.IsTerminalEvent"/>),
+    /// so refusal, auto-stop and the rebuild filter are the shared mechanism, not saga-only code.
+    /// </summary>
+    protected override bool IsTerminalEvent(IEvent @event) => @event is SagaCompleted or SagaFailed;
+
     protected override bool TryHandleFrameworkEvent(IEvent @event)
     {
         switch (@event)
@@ -174,20 +181,6 @@ public abstract class SagaActor : EventSourcedActor
     }
 
     /// <summary>
-    /// Terminal-state auto-stop. Runs after initialization completed (not from inside
-    /// <see cref="OnReadyAsync"/>), so the runtime never drops the registry entry while a
-    /// caller is still initializing this saga — a concurrent GetAsync observes this
-    /// instance instead of racing a rebuild.
-    /// </summary>
-    internal override void OnInitialized()
-    {
-        base.OnInitialized();
-
-        if (_completed || _failed)
-            ScheduleStop();
-    }
-
-    /// <summary>
     /// Terminal-state guard + failure handling. Commands arriving after the saga is
     /// terminal are refused (Ask faults / Send silently drops, subclasses are not
     /// called) — prevents terminal-state events from polluting the event stream
@@ -196,13 +189,10 @@ public abstract class SagaActor : EventSourcedActor
     /// </summary>
     protected sealed override async ValueTask ProcessAsync(Envelope envelope)
     {
-        if (_completed || _failed)
-        {
-            envelope.Tcs?.TrySetException(
-                new InvalidOperationException($"Saga {Id} already terminated.")
-            );
+        // Same terminal judgment as every EventSourcedActor (IsTerminalEvent — the framework
+        // terminal events are the terminal of a saga); only the subject in the message differs.
+        if (RefuseIfTerminal(envelope, "Saga"))
             return;
-        }
 
         _inCommandContext = true;
         object? result;
@@ -310,19 +300,5 @@ public abstract class SagaActor : EventSourcedActor
         if (message.Length > 512)
             message = message.Substring(0, 512);
         return $"{ex.GetType().Name}: {message}";
-    }
-
-    /// <summary>
-    /// Terminal-state cleanup: remove the saga from the registry and signal its
-    /// loop to stop. <see cref="IActorSystem.RequestStop"/> is synchronous and
-    /// loop-safe (no self-await), so it can be called directly from the message
-    /// turn — the loop exits asynchronously after the current message returns.
-    /// </summary>
-    private void ScheduleStop()
-    {
-        if (System is null)
-            return;
-
-        System.RequestStop(Id);
     }
 }

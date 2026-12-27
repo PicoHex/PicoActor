@@ -442,6 +442,35 @@ var system = new ActorSystem(new ActorSystemOptions
 - 可觀測性：`SweepIdleActorsAsync()`、`PassivatedCount`、`ReactivatedCount`，
   以及每次重建帶重放事件數的一行日誌。
 
+### 終態事件（EventSourcedActor）
+
+`SagaActor` 的終態來自框架事件；一般 `EventSourcedActor` 也能宣告自己的終態：
+在結束流的那個事件類型上實作 `ITerminalEvent`，或在 actor 裡 override
+`IsTerminalEvent(IEvent)` 表達有條件的規則（例如只有「最終」結果才終結會話）。
+什麼都不宣告 ⇒ 行為與以前完全一致。
+
+```csharp
+public sealed record ChatTurnEnded(string Reason) : IEvent, ITerminalEvent;
+
+// 或有條件：
+protected override bool IsTerminalEvent(IEvent e) => e is SessionOutcome o && o.IsFinal;
+```
+
+終態事件一經套用（即時或 replay）：
+
+- **終態事件必須是該流的最後一條事件** —— 之後 `RaiseEvent`（同批也不行）拋例外；
+  之後到達的命令被拒絕（`AskAsync` 拋 `InvalidOperationException("Actor {id} already terminated.")`，
+  `Send` 靜默丟棄）；
+- actor **自動 stop** 並移出 registry；
+- **`GetAsync` 不會讓它復活** —— 重建已終態的流回傳 `null`（由最後一條事件判定，
+  即使快照跳過了它）；
+- 終態那次 flush 不寫快照；
+- 實例的 `IsTerminal` 為 true（由 replay 恢復 —— 流才是事實）。
+
+因為判定看最後一條事件，歸檔 sweep 可以直接用「最後一條事件是終態 ⇒ 該流已終態」——
+不需要 per-kind 表、不需要索引：列舉 id（`IEventStoreEnumerator`）+ 讀最後一條事件
+（`IEventLogTailReader.ReadTailAsync(id, 1)`）。
+
 ### SagaActor（有限生命週期協調器）
 
 `SagaActor extends EventSourcedActor`——面向生命週期有限的跨聚合操作。與信箱永久運行的普通 EventSourcedActor 不同，SagaActor 在框架持久化其終態事件後會**自動停止**。

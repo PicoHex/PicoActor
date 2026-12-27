@@ -479,6 +479,37 @@ var system = new ActorSystem(new ActorSystemOptions
 - 관측성: `SweepIdleActorsAsync()`, `PassivatedCount`, `ReactivatedCount`,
   그리고 재구성마다 리플레이된 이벤트 수를 담은 로그 라인.
 
+### 터미널 이벤트(EventSourcedActor)
+
+`SagaActor`의 터미널 상태는 프레임워크 이벤트에서 옵니다. 일반
+`EventSourcedActor`도 자신의 터미널을 선언할 수 있습니다: 스트림을 끝내는
+이벤트 타입에 `ITerminalEvent`를 구현하거나, 조건부 규칙이라면
+`IsTerminalEvent(IEvent)`를 재정의합니다(예: *최종* 결과만 세션을 끝냄). 아무것도
+선언하지 않으면 동작은 이전과 완전히 같습니다.
+
+```csharp
+public sealed record ChatTurnEnded(string Reason) : IEvent, ITerminalEvent;
+
+// 또는 조건부:
+protected override bool IsTerminalEvent(IEvent e) => e is SessionOutcome o && o.IsFinal;
+```
+
+터미널 이벤트가 적용되면(실시간이든 리플레이든):
+
+- **터미널 이벤트는 그 스트림의 마지막 이벤트입니다** — 그 뒤의 `RaiseEvent`(같은
+  배치 포함)는 예외를 던집니다. 뒤에 도착한 명령은 거부됩니다
+  (`AskAsync`는 `InvalidOperationException("Actor {id} already terminated.")`로 실패,
+  `Send`는 조용히 버려짐);
+- 액터는 **자동으로 stop** 하고 레지스트리에서 빠집니다;
+- **`GetAsync`는 절대 되살리지 않습니다** — 터미널 스트림의 리빌드는 `null`을 답합니다
+  (마지막 이벤트가 결정하며, 스냅샷이 그 지점을 건너뛰었어도 마찬가지);
+- 터미널 flush는 스냅샷을 쓰지 않습니다;
+- 인스턴스의 `IsTerminal`은 true (리플레이로 복원 — 스트림이 사실).
+
+마지막 이벤트가 결정하므로 sweep은 "마지막 이벤트가 터미널 ⇒ 이 스트림은 터미널"로
+읽을 수 있습니다 — kind별 표도, 인덱스도 필요 없습니다: id 열거
+(`IEventStoreEnumerator`) + 마지막 이벤트 읽기(`IEventLogTailReader.ReadTailAsync(id, 1)`).
+
 ### SagaActor(유한 수명 코디네이터)
 
 `SagaActor extends EventSourcedActor` — 수명이 유한한 애그리게이트 간 작업을 위한 타입입니다. 메일박스가 영원히 동작하는 일반 EventSourcedActor 와 달리, SagaActor 는 프레임워크가 종단 이벤트를 영속화한 후 **자동으로 중지**됩니다.

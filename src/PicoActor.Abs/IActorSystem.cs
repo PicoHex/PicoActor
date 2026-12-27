@@ -58,10 +58,14 @@ public interface IActorSystem
     ///   stop is terminating.
     /// - A registry hit WAITS for that instance's initialization to finish; an instance
     ///   that is registered but still initializing is never handed out early.
-    /// - MAY return an already-unregistered TERMINAL saga instance (completed/failed):
-    ///   its state (IsCompleted / IsFailed / FailedReason) is readable, but it is out of the
-    ///   system by design — <see cref="Send"/> and <see cref="AskAsync{TResult}"/> on it
-    ///   throw <see cref="KeyNotFoundException"/>. Never a live handle to a non-terminal
+    /// - MAY return an already-unregistered TERMINAL instance — a saga that completed/failed
+    ///   (IsCompleted / IsFailed / FailedReason readable) or an <see cref="EventSourcedActor"/>
+    ///   whose terminal event was produced by this initialization: it is out of the system by
+    ///   design — <see cref="Send"/> and <see cref="AskAsync{TResult}"/> on it throw
+    ///   <see cref="KeyNotFoundException"/>. A stream that was ALREADY terminal before the
+    ///   rebuild is never resurrected: the answer is <c>null</c> (the terminal event is the LAST
+    ///   event of its stream — <see cref="ITerminalEvent"/> /
+    ///   <see cref="EventSourcedActor.IsTerminalEvent"/>). Never a live handle to a non-terminal
     ///   actor that stopped during initialization.
     /// - An instance whose initialization FAILED is not returned once its cleanup has
     ///   removed it from the registry. BEST EFFORT, not a guarantee: "resolve" and "remove"

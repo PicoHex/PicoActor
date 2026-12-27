@@ -495,6 +495,37 @@ var system = new ActorSystem(new ActorSystemOptions
 - Observabilidade: `SweepIdleActorsAsync()`, `PassivatedCount`, `ReactivatedCount`,
   e uma linha de log por reconstrução com o número de eventos reproduzidos.
 
+### Eventos terminais (EventSourcedActor)
+
+O estado terminal do `SagaActor` vem de eventos do framework; um
+`EventSourcedActor` comum pode declarar o seu: implementar `ITerminalEvent` no
+tipo de evento que termina o stream, ou substituir `IsTerminalEvent(IEvent)` para
+uma regra condicional (ex.: só um resultado *final* termina a sessão). Não declarar
+nada deixa o actor exatamente como antes.
+
+```csharp
+public sealed record ChatTurnEnded(string Reason) : IEvent, ITerminalEvent;
+
+// ou condicional:
+protected override bool IsTerminalEvent(IEvent e) => e is SessionOutcome o && o.IsFinal;
+```
+
+Uma vez aplicado o evento terminal (ao vivo ou no replay):
+
+- **o evento terminal é o ÚLTIMO evento do seu stream** — `RaiseEvent` depois
+  (mesmo no mesmo lote) lança; comandos que chegam depois são recusados
+  (`AskAsync` falha com `InvalidOperationException("Actor {id} already terminated.")`,
+  um `Send` é descartado);
+- o actor **para automaticamente** e sai do registro;
+- **`GetAsync` nunca o ressuscita** — um rebuild de um stream terminal responde
+  `null` (o último evento decide, mesmo que um snapshot tenha restaurado além dele);
+- um flush terminal não grava snapshot;
+- `IsTerminal` da instância é true (restaurado pelo replay — o stream é o fato).
+
+Como o último evento decide, um sweep pode ler "o último evento é terminal" como
+"este stream é terminal" — sem tabela por tipo, sem índice: enumerar ids
+(`IEventStoreEnumerator`) + ler o último evento (`IEventLogTailReader.ReadTailAsync(id, 1)`).
+
 ### SagaActor (Coordenador de vida finita)
 
 `SagaActor extends EventSourcedActor` — para operações entre agregados com ciclo de vida finito. Diferente de um EventSourcedActor comum cuja caixa de correio roda para sempre, um SagaActor **para automaticamente** depois que o framework persiste seu evento terminal.

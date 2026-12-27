@@ -12,7 +12,8 @@ public sealed class InMemoryEventStore
     : IEventStore,
         IEventStoreEnumerator,
         IEventStoreSnapshot,
-        IEventLogReader
+        IEventLogReader,
+        IEventLogTailReader
 {
     private readonly ConcurrentDictionary<Guid, List<IEvent>> _streams = new();
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _locks = new();
@@ -160,6 +161,84 @@ public sealed class InMemoryEventStore
 
         // Same cost and same gate discipline as the IEventStore member: one first-element read.
         return PeekFirstAsync(actorId);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// In memory there is no EOF to walk back from: the answer is the last elements of the stream
+    /// under the same per-actor gate every read takes, so it can never observe an append mid-write.
+    /// </remarks>
+    public async ValueTask<EventLogTail?> ReadTailAsync(
+        Guid actorId,
+        int maxEvents,
+        CancellationToken ct = default
+    )
+    {
+        if (maxEvents <= 0)
+            throw new ArgumentOutOfRangeException(
+                nameof(maxEvents),
+                maxEvents,
+                "maxEvents must be positive."
+            );
+
+        ct.ThrowIfCancellationRequested();
+
+        if (!_streams.TryGetValue(actorId, out var stream))
+            return null;
+
+        var gate = _locks.GetOrAdd(actorId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var end = (ulong)stream.Count;
+            if (end == 0)
+                return new EventLogTail(0, Array.Empty<IEvent>());
+
+            var take = (int)Math.Min((ulong)maxEvents, end);
+            return new EventLogTail(end, stream.GetRange(stream.Count - take, take).ToList());
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    /// <inheritdoc/>
+    public async ValueTask<EventLogRange?> ReadRangeAsync(
+        Guid actorId,
+        ulong fromVersion,
+        ulong toVersion,
+        CancellationToken ct = default
+    )
+    {
+        if (fromVersion == 0)
+            throw new ArgumentOutOfRangeException(
+                nameof(fromVersion),
+                fromVersion,
+                "fromVersion is 1-based."
+            );
+
+        ct.ThrowIfCancellationRequested();
+
+        if (!_streams.TryGetValue(actorId, out var stream))
+            return null;
+
+        var gate = _locks.GetOrAdd(actorId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var end = (ulong)stream.Count;
+            if (toVersion < fromVersion || fromVersion > end)
+                return new EventLogRange(end, Array.Empty<IEvent>());
+
+            var last = Math.Min(toVersion, end);
+            var count = (int)(last - fromVersion + 1);
+            return new EventLogRange(end, stream.GetRange((int)(fromVersion - 1), count).ToList());
+        }
+        finally
+        {
+            gate.Release();
+        }
     }
 
     /// <inheritdoc/>

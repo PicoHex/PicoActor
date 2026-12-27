@@ -500,6 +500,37 @@ var system = new ActorSystem(new ActorSystemOptions
 - Observabilidad: `SweepIdleActorsAsync()`, `PassivatedCount`, `ReactivatedCount`,
   y una línea de log por reconstrucción con el número de eventos reproducidos.
 
+### Eventos terminales (EventSourcedActor)
+
+El estado terminal de `SagaActor` viene de eventos del framework; un
+`EventSourcedActor` normal puede declarar el suyo: implementar `ITerminalEvent` en
+el tipo de evento que termina el stream, o sobrescribir `IsTerminalEvent(IEvent)`
+para una regla condicional (p. ej. solo un resultado *final* termina la sesión). No
+declarar nada deja el actor exactamente como antes.
+
+```csharp
+public sealed record ChatTurnEnded(string Reason) : IEvent, ITerminalEvent;
+
+// o condicional:
+protected override bool IsTerminalEvent(IEvent e) => e is SessionOutcome o && o.IsFinal;
+```
+
+Una vez aplicado el evento terminal (en vivo o en el replay):
+
+- **el evento terminal es el ÚLTIMO evento de su stream** — `RaiseEvent` después
+  (incluso en el mismo lote) lanza; los comandos que llegan después se rechazan
+  (`AskAsync` falla con `InvalidOperationException("Actor {id} already terminated.")`,
+  un `Send` se descarta);
+- el actor **se detiene solo** y sale del registro;
+- **`GetAsync` nunca lo resucita** — un rebuild de un stream terminal responde
+  `null` (decide el último evento, incluso si un snapshot restauró más allá de él);
+- un flush terminal no escribe snapshot;
+- `IsTerminal` de la instancia es true (restaurado por el replay — el stream es el hecho).
+
+Como decide el último evento, un sweep puede leer "el último evento es terminal" como
+"este stream es terminal" — sin tabla por tipo ni índice: enumerar ids
+(`IEventStoreEnumerator`) + leer el último evento (`IEventLogTailReader.ReadTailAsync(id, 1)`).
+
 ### SagaActor (Coordinador de vida finita)
 
 `SagaActor extends EventSourcedActor`: para operaciones entre agregados con un ciclo de vida finito. A diferencia de un EventSourcedActor normal cuyo buzón funciona para siempre, un SagaActor **se detiene automáticamente** después de que el framework persista su evento terminal.

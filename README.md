@@ -478,6 +478,37 @@ var system = new ActorSystem(new ActorSystemOptions
 - Observability: `SweepIdleActorsAsync()`, `PassivatedCount`, `ReactivatedCount`,
   and a per-rebuild log line with the replayed event count.
 
+### Terminal Events (EventSourcedActor)
+
+`SagaActor`'s terminal state comes from framework events; an ordinary
+`EventSourcedActor` can declare its own: implement `ITerminalEvent` on the
+event type that ends the stream, or override `IsTerminalEvent(IEvent)` for a
+conditional rule (e.g. only a *final* outcome ends the session). Declaring
+nothing leaves the actor exactly as it was.
+
+```csharp
+public sealed record ChatTurnEnded(string Reason) : IEvent, ITerminalEvent;
+
+// or, conditional:
+protected override bool IsTerminalEvent(IEvent e) => e is SessionOutcome o && o.IsFinal;
+```
+
+Once the terminal event is applied (live or on replay):
+
+- **the terminal event is the LAST event of its stream** — `RaiseEvent` after it
+  (even in the same batch) throws; commands arriving afterwards are refused
+  (`AskAsync` faults `InvalidOperationException("Actor {id} already terminated.")`,
+  a `Send` is dropped);
+- the actor **auto-stops** and leaves the registry;
+- **`GetAsync` never resurrects it** — a rebuild of a terminal stream answers
+  `null` (the last event decides, even when a snapshot restored past it);
+- a terminal flush writes no snapshot;
+- the instance's `IsTerminal` is true (restored by replay — the stream is the fact).
+
+Because the last event decides, a sweep can read "last event is terminal" as
+"this stream is terminal" — no per-kind table, no index: enumerate ids
+(`IEventStoreEnumerator`) + read the last event (`IEventLogTailReader.ReadTailAsync(id, 1)`).
+
 ### SagaActor (Finite-Life Coordinator)
 
 `SagaActor extends EventSourcedActor` — for cross-aggregate operations with a

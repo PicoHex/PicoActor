@@ -17,6 +17,20 @@ public abstract class EventSourcedActor : Actor, IEventSourcedActor, ISnapshotab
 {
     private readonly List<IEvent> _events = new();
 
+    /// <summary>
+    /// True once an event this actor declared terminal (<see cref="IsTerminalEvent"/>) was applied —
+    /// by a live flush or by replay. The stream is over: no further command may run, no further event
+    /// may be raised, and a rebuild of this stream must not resurrect the actor.
+    /// </summary>
+    private bool _isTerminal;
+
+    /// <summary>
+    /// True while a terminal event is STAGED in the current (not yet flushed) batch: a terminal event
+    /// must be the LAST event of its stream, so <see cref="RaiseEvent"/> refuses anything after it.
+    /// Reset by <see cref="ClearEvents"/> and re-derived by <see cref="RollbackDispatchEvents"/>.
+    /// </summary>
+    private bool _batchEndsStream;
+
     /// <inheritdoc/>
     public ulong Version { get; protected set; }
 
@@ -93,15 +107,68 @@ public abstract class EventSourcedActor : Actor, IEventSourcedActor, ISnapshotab
     protected EventSourcedActor() { }
 
     /// <summary>
+    /// Does <paramref name="event"/> terminate THIS aggregate's stream?
+    /// Default: the event type implements <see cref="ITerminalEvent"/> — declare terminality on the
+    /// event type itself and write no code here. Override for a CONDITIONAL rule (an event that ends
+    /// some streams and not others).
+    /// <para>
+    /// MUST be a pure function: it is asked for every applied event — in the live flush AND during
+    /// replay — and the answer must not depend on anything replay cannot reproduce (no I/O, no
+    /// mutable state).
+    /// </para>
+    /// <para>
+    /// A terminal event is the LAST event of its stream: <see cref="RaiseEvent"/> refuses anything
+    /// raised after it, commands arriving after it are refused, the actor auto-stops and a rebuild of
+    /// the stream never resurrects it. Opt-in: declaring no terminal event leaves the actor behaving
+    /// exactly as before.
+    /// </para>
+    /// </summary>
+    protected virtual bool IsTerminalEvent(IEvent @event) => @event is ITerminalEvent;
+
+    /// <summary>
+    /// True once a terminal event (<see cref="IsTerminalEvent"/>) was applied — live or on replay.
+    /// Never stored: the terminal event in the stream IS the fact, replay re-derives it.
+    /// </summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public bool IsTerminal => _isTerminal;
+
+    /// <summary>
+    /// Framework probe: asks <see cref="IsTerminalEvent"/> about one event the runtime holds
+    /// without replaying it (the rebuild's tail check — the LAST event of the stream decides
+    /// whether the stream is terminal, even when a snapshot skipped past it).
+    /// Not for application code.
+    /// </summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public bool EvaluateTerminalEvent(IEvent @event) => IsTerminalEvent(@event);
+
+    /// <summary>
     /// Record a domain event and increment Version.
     /// Does NOT mutate state — Mutate is called later, after successful persistence.
     /// Called by subclasses within OnMessageAsync.
+    /// <para>
+    /// The terminal event must be the LAST event of its stream: raising any event after this actor
+    /// already applied its terminal event, or after a terminal event is already staged in this
+    /// batch, throws <see cref="InvalidOperationException"/> (the dispatch rolls back, nothing
+    /// persists) — that is what lets a reader trust "the last event is terminal ⇒ the stream is
+    /// terminal".
+    /// </para>
     /// </summary>
     protected void RaiseEvent<T>(T @event)
         where T : notnull, IEvent
     {
+        if (_isTerminal)
+            throw new InvalidOperationException($"Actor {Id} already terminated.");
+
+        if (_batchEndsStream)
+            throw new InvalidOperationException(
+                $"Actor {Id}: a terminal event must be the last event of its stream."
+            );
+
         _events.Add(@event);
         Version++;
+
+        if (IsTerminalEvent(@event))
+            _batchEndsStream = true;
     }
 
     /// <summary>
@@ -299,6 +366,11 @@ public abstract class EventSourcedActor : Actor, IEventSourcedActor, ISnapshotab
     /// </summary>
     protected override async ValueTask ProcessAsync(Envelope envelope)
     {
+        // Post-terminal: the stream is over. The command is refused without dispatching it (Ask
+        // faults, Send is dropped) — anything appended now would land past the end of the stream.
+        if (RefuseIfTerminal(envelope, "Actor"))
+            return;
+
         // Snapshot BEFORE dispatch: a throwing handler must not leak the events it
         // already raised into the next command's flush. Those events were never
         // persisted, so keeping them would append a failed command's events as part
@@ -328,6 +400,10 @@ public abstract class EventSourcedActor : Actor, IEventSourcedActor, ISnapshotab
 
         // 3. Reply only after successful persistence
         envelope.Tcs?.TrySetResult(result);
+
+        // 4. A terminal event ends the actor: leave the registry once its batch is durable.
+        if (_isTerminal)
+            ScheduleStop();
     }
 
     /// <summary>
@@ -354,6 +430,18 @@ public abstract class EventSourcedActor : Actor, IEventSourcedActor, ISnapshotab
         var added = _events.Count - eventCount;
         if (added > 0)
             _events.RemoveRange(eventCount, added);
+
+        // A rolled-back dispatch may have staged the terminal event before it threw: the batch flag
+        // must follow what is ACTUALLY still staged (re-derived — the predicate is pure).
+        _batchEndsStream = false;
+        foreach (var e in _events)
+        {
+            if (IsTerminalEvent(e))
+            {
+                _batchEndsStream = true;
+                break;
+            }
+        }
 
         Version = versionSnapshot;
     }
@@ -404,6 +492,11 @@ public abstract class EventSourcedActor : Actor, IEventSourcedActor, ISnapshotab
         {
             foreach (var e in _events)
             {
+                // Terminal is a property of the EVENT and is checked before the framework hook: a
+                // framework terminal event (SagaCompleted / SagaFailed) is terminal too.
+                if (IsTerminalEvent(e))
+                    _isTerminal = true;
+
                 if (!TryHandleFrameworkEvent(e))
                     Mutate(e);
             }
@@ -438,7 +531,10 @@ public abstract class EventSourcedActor : Actor, IEventSourcedActor, ISnapshotab
 
         // Success path only: a failed flush rolled the batch back and never reached this
         // line, so a snapshot can never describe events that are not in the stream.
-        await SaveSnapshotIfDueAsync(flushedEvents).ConfigureAwait(false);
+        // A TERMINAL flush writes no snapshot: a snapshot whose version covers the terminal event
+        // would let a rebuild restore PAST it and see no terminal at all.
+        if (!_isTerminal)
+            await SaveSnapshotIfDueAsync(flushedEvents).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -565,6 +661,35 @@ public abstract class EventSourcedActor : Actor, IEventSourcedActor, ISnapshotab
     }
 
     /// <summary>
+    /// Terminal-state auto-stop: remove this instance from the registry and signal its loop to
+    /// stop (synchronous removal; the loop exits asynchronously). <see cref="IActorSystem.RequestStop"/>
+    /// is loop-safe, so it may be called from the message turn.
+    /// </summary>
+    private protected void ScheduleStop()
+    {
+        if (System is null)
+            return;
+
+        System.RequestStop(Id);
+    }
+
+    /// <summary>
+    /// The post-terminal mailbox guard: a command arriving after this actor reached its terminal
+    /// event is refused without dispatch — Ask faults with <see cref="InvalidOperationException"/>,
+    /// a Send (no response channel) is dropped silently — so nothing can be appended past the end.
+    /// </summary>
+    private protected bool RefuseIfTerminal(Envelope envelope, string subject)
+    {
+        if (!_isTerminal)
+            return false;
+
+        envelope.Tcs?.TrySetException(
+            new InvalidOperationException($"{subject} {Id} already terminated.")
+        );
+        return true;
+    }
+
+    /// <summary>
     /// Discard uncommitted events and roll Version back to the last persisted
     /// version. Used when persistence fails (<see cref="FlushEventsAsync"/>) or a
     /// business failure makes the current batch non-atomic (<c>SagaActor.FailAsync</c>):
@@ -580,7 +705,11 @@ public abstract class EventSourcedActor : Actor, IEventSourcedActor, ISnapshotab
         ClearEvents();
     }
 
-    private void ClearEvents() => _events.Clear();
+    private void ClearEvents()
+    {
+        _events.Clear();
+        _batchEndsStream = false;
+    }
 
     /// <summary>
     /// Initialization is done: the instance is live, so the replay marker's job is
@@ -590,6 +719,12 @@ public abstract class EventSourcedActor : Actor, IEventSourcedActor, ISnapshotab
     {
         IsReplaying = false;
         base.OnInitialized();
+
+        // Terminal reached by replay or by the construction flush: the stream is over, so the actor
+        // leaves the registry — after initialization completed, so a concurrent GetAsync still
+        // observes this instance while it initializes.
+        if (_isTerminal)
+            ScheduleStop();
     }
 
     void IEventSourcedActor.CommitEvents() => ClearEvents();
@@ -699,6 +834,9 @@ public abstract class EventSourcedActor : Actor, IEventSourcedActor, ISnapshotab
         // Mutate directly, then set Version.
         foreach (var e in events)
         {
+            if (IsTerminalEvent(e))
+                _isTerminal = true;
+
             if (!TryHandleFrameworkEvent(e))
                 Mutate(e);
         }
