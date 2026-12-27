@@ -73,7 +73,9 @@ M:PicoActor.Abs.EventSourcedActor..ctor() : void
 M:PicoActor.Abs.EventSourcedActor..ctor(PicoActor.Abs.ICommand creationCommand) : void
 M:PicoActor.Abs.EventSourcedActor.AttachPersistence(PicoActor.Abs.IEventStore eventStore, PicoActor.Abs.IDomainEventPublisher publisher) : void
 M:PicoActor.Abs.EventSourcedActor.AttachSnapshotPolicy(System.Nullable`1<int> everyNEvents) : void
+M:PicoActor.Abs.EventSourcedActor.EvaluateTerminalEvent(PicoMediator.Abs.IEvent event) : bool
 M:PicoActor.Abs.EventSourcedActor.FlushEventsAsync() : System.Threading.Tasks.ValueTask virtual
+M:PicoActor.Abs.EventSourcedActor.IsTerminalEvent(PicoMediator.Abs.IEvent event) : bool virtual
 M:PicoActor.Abs.EventSourcedActor.Mutate(PicoMediator.Abs.IEvent event) : void abstract
 M:PicoActor.Abs.EventSourcedActor.OnReadyAsync() : System.Threading.Tasks.ValueTask virtual
 M:PicoActor.Abs.EventSourcedActor.OnSnapshotFailed(System.Exception ex) : void virtual
@@ -123,6 +125,7 @@ M:PicoActor.Abs.ISnapshotableActor.ReplayEventsFrom(ulong baseVersion, System.Co
 M:PicoActor.Abs.ISnapshotableActor.RestoreSnapshot(ulong version, byte[] payload) : void abstract
 M:PicoActor.Abs.SagaActor..ctor() : void
 M:PicoActor.Abs.SagaActor.FlushEventsAsync() : System.Threading.Tasks.ValueTask virtual
+M:PicoActor.Abs.SagaActor.IsTerminalEvent(PicoMediator.Abs.IEvent event) : bool virtual
 M:PicoActor.Abs.SagaActor.MarkComplete(object result = null) : void
 M:PicoActor.Abs.SagaActor.OnReadyAsync() : System.Threading.Tasks.ValueTask virtual
 M:PicoActor.Abs.SagaActor.ProcessAsync(PicoActor.Abs.Envelope envelope) : System.Threading.Tasks.ValueTask override
@@ -178,6 +181,7 @@ P:PicoActor.Abs.EventLogTail.End : ulong { get; init; }
 P:PicoActor.Abs.EventLogTail.Events : System.Collections.Generic.IReadOnlyList`1<PicoMediator.Abs.IEvent> { get; init; }
 P:PicoActor.Abs.EventSourcedActor.CanBePassivated : bool { get; }
 P:PicoActor.Abs.EventSourcedActor.IsReplaying : bool { get; }
+P:PicoActor.Abs.EventSourcedActor.IsTerminal : bool { get; }
 P:PicoActor.Abs.EventSourcedActor.SnapshotSchema : string { get; }
 P:PicoActor.Abs.EventSourcedActor.Version : ulong { get; protected set; }
 P:PicoActor.Abs.IActor.Id : System.Guid { get; }
@@ -238,3 +242,4 @@ T:interface PicoActor.Abs.IEventStoreEnumerator
 T:interface PicoActor.Abs.IEventStoreSnapshot
 T:interface PicoActor.Abs.IEventStoreSnapshotSections
 T:interface PicoActor.Abs.ISnapshotableActor
+T:interface PicoActor.Abs.ITerminalEvent
