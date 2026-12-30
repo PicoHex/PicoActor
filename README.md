@@ -333,9 +333,16 @@ var system = new ActorSystem(new ActorSystemOptions { EventStore = store });
 - `MaxAggregateLocks` (default `1024`) bounds the per-aggregate gate table; an evicted entry costs
   one re-scan on that aggregate's next append, never correctness. `Logger` is independent of the DI
   `ILoggerFactory`: pass the same logger explicitly to see the store's warnings in your log.
-- Not in this release: multi-process writers, archive/retention/compaction, foreign (non-event)
-  lines, encryption/compression. Framework events need **no second codec**: bindings route them to
-  serializers generated in the store package (see «Framework events (event type bindings)» below).
+- Not in this release: multi-process writers, foreign (non-event) lines, encryption/compression.
+  Framework events need **no second codec**: bindings route them to serializers generated in the
+  store package (see «Framework events (event type bindings)» below).
+- **Archive / retention / compaction is NOT a framework capability — it is the application's.**
+  The framework declares a terminal (`ITerminalEvent` / `EventSourcedActor.IsTerminalEvent` /
+  `SagaActor`), and a terminal stream's last event is how a sweep tells it from a live one
+  (`last event is ITerminalEvent`). What to DO after the end — moving the stream to a cold root,
+  deleting it, compacting it — is the application's, and the framework neither performs it nor
+  knows about it: a store whose stream is relocated answers `LoadAsync` with an empty stream, so
+  a relocated terminal stream reads as "absent" unless the application refuses it.
 
 #### Stream naming (`FileNameFormat`)
 

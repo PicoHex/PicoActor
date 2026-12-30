@@ -17,5 +17,11 @@ namespace PicoActor.Abs;
 /// tells a terminal stream from a live one (<c>last event is ITerminalEvent</c>). The framework owns
 /// only the mechanism: refuse, stop, do not resurrect.
 /// </para>
+/// <para>
+/// <b>The framework does not relocate a stream, and it does not know when one has been relocated.</b>
+/// A store whose stream was moved out of its root answers <c>LoadAsync</c> with an empty stream, so a
+/// relocated terminal stream reads as "absent" — an application that archives must keep its own
+/// answer to "this stream exists, and it is finished" (and must refuse a rebuild of it).
+/// </para>
 /// </summary>
 public interface ITerminalEvent { }
