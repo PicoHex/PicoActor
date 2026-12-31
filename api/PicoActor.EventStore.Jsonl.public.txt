@@ -2,6 +2,7 @@ F:PicoActor.EventStore.Jsonl.FileNameFormat.IdOnly : PicoActor.EventStore.Jsonl.
 F:PicoActor.EventStore.Jsonl.FileNameFormat.TypePrefix : PicoActor.EventStore.Jsonl.FileNameFormat = 1 const
 F:PicoActor.EventStore.Jsonl.FileNameFormat.value__ : int
 I:PicoActor.EventStore.Jsonl.JsonlEventStoreOptions : System.IEquatable`1<PicoActor.EventStore.Jsonl.JsonlEventStoreOptions>
+I:PicoActor.EventStore.Jsonl.JsonlEventStore`1 : PicoActor.Abs.IArchivedStreamStore
 I:PicoActor.EventStore.Jsonl.JsonlEventStore`1 : PicoActor.Abs.IEventLogOffsetReader
 I:PicoActor.EventStore.Jsonl.JsonlEventStore`1 : PicoActor.Abs.IEventLogReader
 I:PicoActor.EventStore.Jsonl.JsonlEventStore`1 : PicoActor.Abs.IEventLogTailReader
@@ -14,7 +15,9 @@ M:PicoActor.EventStore.Jsonl.JsonlEventStoreOptions..ctor() : void
 M:PicoActor.EventStore.Jsonl.JsonlEventStore`1..ctor(string rootDirectory, PicoActor.EventStore.Jsonl.JsonlEventStoreOptions options = null) : void
 M:PicoActor.EventStore.Jsonl.JsonlEventStore`1.AppendAsync(System.Guid actorId, ulong expectedVersion, System.Collections.Generic.IReadOnlyList`1<PicoMediator.Abs.IEvent> events) : System.Threading.Tasks.ValueTask`1<ulong> override
 M:PicoActor.EventStore.Jsonl.JsonlEventStore`1.GetVersionAsync(System.Guid actorId, System.Threading.CancellationToken ct = null) : System.Threading.Tasks.ValueTask`1<ulong> override
+M:PicoActor.EventStore.Jsonl.JsonlEventStore`1.IsArchivedAsync(System.Guid actorId) : System.Threading.Tasks.ValueTask`1<bool> override
 M:PicoActor.EventStore.Jsonl.JsonlEventStore`1.ListAggregateIdsAsync(string firstEventType) : System.Threading.Tasks.ValueTask`1<System.Collections.Generic.IReadOnlyList`1<System.Guid>> override
+M:PicoActor.EventStore.Jsonl.JsonlEventStore`1.ListArchivedAsync(string streamKind = null) : System.Threading.Tasks.ValueTask`1<System.Collections.Generic.IReadOnlyList`1<System.Guid>> override
 M:PicoActor.EventStore.Jsonl.JsonlEventStore`1.LoadAsync(System.Guid actorId) : System.Threading.Tasks.ValueTask`1<System.Collections.Generic.IReadOnlyList`1<PicoMediator.Abs.IEvent>> override
 M:PicoActor.EventStore.Jsonl.JsonlEventStore`1.LoadSnapshotAsync(System.Guid actorId, System.Threading.CancellationToken ct = null) : System.Threading.Tasks.ValueTask`1<PicoActor.Abs.ActorSnapshot> override
 M:PicoActor.EventStore.Jsonl.JsonlEventStore`1.LoadSnapshotChunkAsync(System.Guid actorId, int kind, int chunkIndex, System.Threading.CancellationToken ct = null) : System.Threading.Tasks.ValueTask`1<byte[]> override
@@ -26,8 +29,11 @@ M:PicoActor.EventStore.Jsonl.JsonlEventStore`1.ReadRangeAsync(System.Guid actorI
 M:PicoActor.EventStore.Jsonl.JsonlEventStore`1.ReadTailAsync(System.Guid actorId, int maxEvents, System.Threading.CancellationToken ct = null) : System.Threading.Tasks.ValueTask`1<PicoActor.Abs.EventLogTail> override
 M:PicoActor.EventStore.Jsonl.JsonlEventStore`1.SaveSnapshotAsync(System.Guid actorId, PicoActor.Abs.ActorSnapshot snapshot, System.Threading.CancellationToken ct = null) : System.Threading.Tasks.ValueTask override
 M:PicoActor.EventStore.Jsonl.JsonlEventStore`1.SaveSnapshotAsync(System.Guid actorId, PicoActor.Abs.ActorSnapshotSections snapshot, System.Threading.CancellationToken ct = null) : System.Threading.Tasks.ValueTask override
+M:PicoActor.EventStore.Jsonl.JsonlEventStore`1.TryArchiveAsync(System.Guid actorId) : System.Threading.Tasks.ValueTask`1<PicoActor.Abs.ArchiveOutcome> override
+M:PicoActor.EventStore.Jsonl.JsonlEventStore`1.TryRestoreAsync(System.Guid actorId) : System.Threading.Tasks.ValueTask`1<bool> override
 P:PicoActor.EventStore.Jsonl.EventTypeBindings.FrameworkDefaultCount : int { get; }
 P:PicoActor.EventStore.Jsonl.EventTypeBindings.RegisteredCount : int { get; }
+P:PicoActor.EventStore.Jsonl.JsonlEventStoreOptions.ArchiveRoot : string { get; init; }
 P:PicoActor.EventStore.Jsonl.JsonlEventStoreOptions.EventTypeBindings : PicoActor.EventStore.Jsonl.EventTypeBindings { get; }
 P:PicoActor.EventStore.Jsonl.JsonlEventStoreOptions.FileNameFormat : PicoActor.EventStore.Jsonl.FileNameFormat { get; init; }
 P:PicoActor.EventStore.Jsonl.JsonlEventStoreOptions.FlushToDisk : bool { get; init; }

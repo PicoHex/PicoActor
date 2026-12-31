@@ -8,6 +8,8 @@ M:PicoActor.ActorSystem.CreateAsync``1(PicoActor.Abs.ICommand command) : System.
 M:PicoActor.ActorSystem.ExecuteSaga``2(PicoActor.Abs.ICommand command) : System.Threading.Tasks.ValueTask`1<PicoActor.Abs.SagaExecution`1<TResult>> override
 M:PicoActor.ActorSystem.FindAggregateIds(string firstEventType, System.Func`2<PicoMediator.Abs.IEvent, bool> firstEventMatch) : System.Threading.Tasks.ValueTask`1<System.Collections.Generic.IReadOnlyList`1<System.Guid>> override
 M:PicoActor.ActorSystem.GetAsync``1(System.Guid id) : System.Threading.Tasks.ValueTask`1<T> override
+M:PicoActor.ActorSystem.IsTerminalEvent(System.Type actorType, PicoMediator.Abs.IEvent event) : bool override
+M:PicoActor.ActorSystem.IsTerminalEvent``1(PicoMediator.Abs.IEvent event) : bool override
 M:PicoActor.ActorSystem.Register``1(System.Func`2<PicoActor.Abs.ICommand, T> createFactory, System.Func`1<T> rebuildFactory = null) : void override
 M:PicoActor.ActorSystem.RequestStop(System.Guid id) : void override
 M:PicoActor.ActorSystem.ResumeInterruptedSagasAsync``1(string firstEventType, System.Func`2<PicoMediator.Abs.IEvent, bool> firstEventMatch = null, System.Action`2<System.Exception, System.Guid> onItemError = null) : System.Threading.Tasks.ValueTask`1<System.Collections.Generic.IReadOnlyList`1<PicoActor.Abs.SagaResumeResult>> override
@@ -15,6 +17,8 @@ M:PicoActor.ActorSystem.Send(System.Guid id, PicoActor.Abs.ICommand command) : v
 M:PicoActor.ActorSystem.StopAllAsync() : System.Threading.Tasks.ValueTask override
 M:PicoActor.ActorSystem.StopAsync(System.Guid id) : System.Threading.Tasks.ValueTask override
 M:PicoActor.ActorSystem.SweepIdleActorsAsync() : System.Threading.Tasks.ValueTask
+M:PicoActor.ActorSystem.TryArchiveAsync(System.Type actorType, System.Guid actorId) : System.Threading.Tasks.ValueTask`1<PicoActor.Abs.ArchiveOutcome> override
+M:PicoActor.ActorSystem.TryArchiveAsync``1(System.Guid actorId) : System.Threading.Tasks.ValueTask`1<PicoActor.Abs.ArchiveOutcome> override
 M:PicoActor.ActorSystemOptions..ctor() : void
 M:PicoActor.EventStoreConfig..ctor() : void
 M:PicoActor.MediatorDomainEventPublisher..ctor(PicoMediator.Abs.IPublisher publisher, PicoLog.Abs.ILogger logger = null) : void

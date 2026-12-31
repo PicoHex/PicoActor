@@ -3,6 +3,11 @@ B:PicoActor.Abs.EventSourcedActor : PicoActor.Abs.Actor
 B:PicoActor.Abs.SagaActor : PicoActor.Abs.EventSourcedActor
 B:PicoActor.Abs.SagaExecutionException : System.Exception
 F:PicoActor.Abs.ActorSnapshotHeader.LegacySectionKind : int = 0 const
+F:PicoActor.Abs.ArchiveOutcome.AlreadyArchived : PicoActor.Abs.ArchiveOutcome = 1 const
+F:PicoActor.Abs.ArchiveOutcome.Archived : PicoActor.Abs.ArchiveOutcome = 0 const
+F:PicoActor.Abs.ArchiveOutcome.NotFound : PicoActor.Abs.ArchiveOutcome = 2 const
+F:PicoActor.Abs.ArchiveOutcome.NotTerminal : PicoActor.Abs.ArchiveOutcome = 3 const
+F:PicoActor.Abs.ArchiveOutcome.value__ : int
 F:PicoActor.Abs.SagaResumeStatus.Completed : PicoActor.Abs.SagaResumeStatus = 0 const
 F:PicoActor.Abs.SagaResumeStatus.Failed : PicoActor.Abs.SagaResumeStatus = 1 const
 F:PicoActor.Abs.SagaResumeStatus.Running : PicoActor.Abs.SagaResumeStatus = 2 const
@@ -91,12 +96,20 @@ M:PicoActor.Abs.IActorSystem.CreateAsync``1(PicoActor.Abs.ICommand command) : Sy
 M:PicoActor.Abs.IActorSystem.ExecuteSaga``2(PicoActor.Abs.ICommand command) : System.Threading.Tasks.ValueTask`1<PicoActor.Abs.SagaExecution`1<TResult>> abstract
 M:PicoActor.Abs.IActorSystem.FindAggregateIds(string firstEventType, System.Func`2<PicoMediator.Abs.IEvent, bool> firstEventMatch) : System.Threading.Tasks.ValueTask`1<System.Collections.Generic.IReadOnlyList`1<System.Guid>> abstract
 M:PicoActor.Abs.IActorSystem.GetAsync``1(System.Guid id) : System.Threading.Tasks.ValueTask`1<T> abstract
+M:PicoActor.Abs.IActorSystem.IsTerminalEvent(System.Type actorType, PicoMediator.Abs.IEvent event) : bool abstract
+M:PicoActor.Abs.IActorSystem.IsTerminalEvent``1(PicoMediator.Abs.IEvent event) : bool abstract
 M:PicoActor.Abs.IActorSystem.Register``1(System.Func`2<PicoActor.Abs.ICommand, T> createFactory, System.Func`1<T> rebuildFactory = null) : void abstract
 M:PicoActor.Abs.IActorSystem.RequestStop(System.Guid id) : void abstract
 M:PicoActor.Abs.IActorSystem.ResumeInterruptedSagasAsync``1(string firstEventType, System.Func`2<PicoMediator.Abs.IEvent, bool> firstEventMatch = null, System.Action`2<System.Exception, System.Guid> onItemError = null) : System.Threading.Tasks.ValueTask`1<System.Collections.Generic.IReadOnlyList`1<PicoActor.Abs.SagaResumeResult>> abstract
 M:PicoActor.Abs.IActorSystem.Send(System.Guid id, PicoActor.Abs.ICommand command) : void abstract
 M:PicoActor.Abs.IActorSystem.StopAllAsync() : System.Threading.Tasks.ValueTask abstract
 M:PicoActor.Abs.IActorSystem.StopAsync(System.Guid id) : System.Threading.Tasks.ValueTask abstract
+M:PicoActor.Abs.IActorSystem.TryArchiveAsync(System.Type actorType, System.Guid actorId) : System.Threading.Tasks.ValueTask`1<PicoActor.Abs.ArchiveOutcome> abstract
+M:PicoActor.Abs.IActorSystem.TryArchiveAsync``1(System.Guid actorId) : System.Threading.Tasks.ValueTask`1<PicoActor.Abs.ArchiveOutcome> abstract
+M:PicoActor.Abs.IArchivedStreamStore.IsArchivedAsync(System.Guid actorId) : System.Threading.Tasks.ValueTask`1<bool> abstract
+M:PicoActor.Abs.IArchivedStreamStore.ListArchivedAsync(string streamKind = null) : System.Threading.Tasks.ValueTask`1<System.Collections.Generic.IReadOnlyList`1<System.Guid>> abstract
+M:PicoActor.Abs.IArchivedStreamStore.TryArchiveAsync(System.Guid actorId) : System.Threading.Tasks.ValueTask`1<PicoActor.Abs.ArchiveOutcome> abstract
+M:PicoActor.Abs.IArchivedStreamStore.TryRestoreAsync(System.Guid actorId) : System.Threading.Tasks.ValueTask`1<bool> abstract
 M:PicoActor.Abs.ICommandSender.AskAsync``1(System.Guid actorId, PicoActor.Abs.ICommand command) : System.Threading.Tasks.ValueTask`1<TResult> abstract
 M:PicoActor.Abs.ICommandSender.ExecuteSaga``2(PicoActor.Abs.ICommand command) : System.Threading.Tasks.ValueTask`1<PicoActor.Abs.SagaExecution`1<TResult>> abstract
 M:PicoActor.Abs.ICommandSender.Send(System.Guid actorId, PicoActor.Abs.ICommand command) : void abstract
@@ -224,10 +237,12 @@ T:class PicoActor.Abs.SagaExecution`1
 T:class PicoActor.Abs.SagaFailed
 T:class PicoActor.Abs.SagaResumeResult
 T:class PicoMediator.Generated.MediatorEventDispatchers_PicoActor_Abs
+T:enum PicoActor.Abs.ArchiveOutcome
 T:enum PicoActor.Abs.SagaResumeStatus
 T:interface PicoActor.Abs.IActor
 T:interface PicoActor.Abs.IActorPassivationHost
 T:interface PicoActor.Abs.IActorSystem
+T:interface PicoActor.Abs.IArchivedStreamStore
 T:interface PicoActor.Abs.ICommand
 T:interface PicoActor.Abs.ICommandSender
 T:interface PicoActor.Abs.IDomainEventPublisher
