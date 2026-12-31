@@ -199,10 +199,12 @@ traité normalement.
 
 Pour les flux longs, rejouer chaque événement à chaque reconstruction constitue le coût de récupération.
 Un instantané (snapshot) est une charge opaque que l'acteur enregistre tous les N événements persistés, de sorte qu'une
-reconstruction le restaure et ne rejoue que la queue. Les instantanés ne sont qu'une **accélération** :
-le flux d'événements n'est jamais tronqué, au plus un instantané par
-agrégat est conservé, et un instantané manquant, corrompu ou hors limites retombe sur
-un rejeu complet.
+reconstruction le restaure et ne rejoue que la queue. Un instantané ne tronque rien en lui-même :
+au plus un instantané par agrégat est conservé, et un instantané manquant, corrompu ou hors limites
+retombe sur un rejeu complet. Ce n'est que sur un stockage déclarant la capacité optionnelle
+`ICompactedEventStore` que l'application peut appeler `TryCompactAsync` pour archiver le préfixe
+couvert par l'instantané dans des segments immuables (voir « Compactage de flux » ci-dessous) ;
+sans cette capacité le flux d'événements n'est jamais tronqué.
 
 ```csharp
 public sealed class Counter : EventSourcedActor
@@ -294,7 +296,7 @@ section).
 `PicoActor.EventStore.Jsonl` conserve un fichier JSONL en ajout seul par agrégat
 (`<root>/<aggregateId>.jsonl`, un objet JSON par ligne), les snapshots étant des sidecars
 atomiques dans le répertoire frère `<root>-snapshots`. Il implémente `IEventStore`,
-`IEventLogReader`, `IEventStoreSnapshot` et `IEventStoreEnumerator`, est compatible AOT
+`IEventLogReader`, `IEventStoreSnapshot`, `IEventStoreEnumerator`, `IArchivedStreamStore` et `ICompactedEventStore`, est compatible AOT
 (génération de source PicoJetson) et fonctionne en **mono-processus** : deux instances du stockage
 sur un même répertoire ne partagent pas les verrous, donc les écritures concurrentes échouent
 franchement au lieu de déchirer un flux.
@@ -349,11 +351,18 @@ var system = new ActorSystem(new ActorSystemOptions { EventStore = store });
   évincée coûte un nouveau parcours au prochain append de cet agrégat, jamais la correction.
   `Logger` est indépendant de l'`ILoggerFactory` de la DI : passez explicitement le même logger
   pour voir les avertissements du stockage dans votre log.
-- Hors de cette version : écritures multi-processus, rétention/suppression/compaction (l'archivage d'un flux est une capacité optionnelle — voir « Flux archivés »), lignes
+- Hors de cette version : écritures multi-processus (archivage et compactage sont des capacités optionnelles ; rétention/suppression relève de la politique de l'application — voir « Flux archivés » / « Compactage de flux »), lignes
   étrangères (non-événements), chiffrement/compression. Les événements du framework **ne demandent pas de
   second codec** : les liaisons les acheminent vers des sérialiseurs générés dans le package du store
   (voir « Framework events (event type bindings) » ci-dessous).
 
+- **Le compactage de flux est optionnel (`ICompactedEventStore`).** `JsonlEventStore` implémente aussi
+  cette capacité : un préfixe couvert par un instantané est découpé en segments immuables
+  `<root>-segments/<actorId>/seg-00000001.jsonl` listés par le JSON atomique
+  `<root>-segments/<actorId>/manifest.json`, tandis que le flux chaud commence par
+  `#!PASTREAM/1 base=<n> kind=<kind>` et continue la numérotation ABSOLUE. Les segments ne sont jamais
+  réécrits ; la rétention (`TryDeleteSegmentAsync`) ne supprime que le plus ancien segment entier. Les
+  versions antérieures à 2026.19.0 ne peuvent pas lire un flux compacté (échec bruyant). Voir « Compactage de flux ».
 #### Stream naming (`FileNameFormat`)
 
 `JsonlEventStoreOptions.FileNameFormat` décide **comment le fichier** d'un flux est nommé ; le format
@@ -556,8 +565,7 @@ même en direct et au replay.
 Un stockage **peut** déclarer la capacité optionnelle d'archivage — découverte comme tout autre
 port optionnel (`store is IArchivedStreamStore`) ; `IEventStore` lui-même ne change pas et
 `InMemoryEventStore` ne la déclare pas. Archiver déplace un flux terminé (et son instantané
-annexe) vers une racine froide ; ce n'est ni de la rétention, ni de la suppression, ni de la
-compaction.
+annexe) vers une racine froide ; ce n'est ni de la rétention ni de la suppression — le compactage est la capacité distincte `ICompactedEventStore`.
 
 ```csharp
 // la porte du framework : seul un flux TERMINAL peut être archivé
@@ -592,6 +600,76 @@ await archivedStore.ListArchivedAsync(nameof(SessionStarted)); // filtrer par ty
   (et la disposition `FileNameFormat`) est conservé, et restore le remet de la même façon.
 
 
+### Compactage de flux (ICompactedEventStore)
+
+Un stockage **peut** déclarer la capacité optionnelle de compactage — découverte comme tout autre
+port optionnel (`store is ICompactedEventStore`) ; `IEventStore` et `IActorSystem` ne changent pas et
+`InMemoryEventStore` ne la déclare pas. Un stockage qui la déclare doit aussi implémenter
+`IEventStoreSnapshot` : un instantané durable à `atVersion` est la précondition d'une découpe, et la
+découpe ne réécrit ni ne supprime jamais l'instantané. Le compactage n'est qu'un **mécanisme** : quand
+découper, quels flux peuvent être compactés (typiquement des flux de type index sans consommateurs de
+projection en aval) et la politique de rétention relèvent de l'application.
+
+```csharp
+var store = new JsonlEventStore<CounterEvent>(root);   // implements ICompactedEventStore + IEventStoreSnapshot
+if (store is ICompactedEventStore compacted)
+{
+    var snapshot = await store.LoadSnapshotAsync(id);   // the version to cut AT
+    if (snapshot is not null)
+    {
+        var outcome = await compacted.TryCompactAsync(id, snapshot.Version);
+        // CompactOutcome: Compacted | AlreadyCompacted | NotFound | NoSnapshot |
+        //                 SnapshotMismatch | VersionOutOfRange
+    }
+
+    var slice = await compacted.LoadSliceAsync(id);          // (BaseVersion, hot events, EndVersion)
+    var full = await compacted.LoadFullHistoryAsync(id);     // versions 1..End across segments + hot slice
+    var segments = await compacted.ListSegmentsAsync(id);    // retained StreamSegment list
+    var archived = await compacted.ReadSegmentAsync(id, 1);  // one immutable segment's events
+    await compacted.TryDeleteSegmentAsync(id, 1);            // retention: oldest segment only
+}
+```
+
+| membre | rôle |
+|---|---|
+| `GetBaseVersionAsync(id)` | `BaseVersion` du flux chaud (0 = jamais compacté / ancien / absent) |
+| `LoadSliceAsync(id)` | une observation cohérente `(BaseVersion, EndVersion, Events)` de la tranche chaude |
+| `LoadFullHistoryAsync(id)` | porte de secours : versions 1..End fusionnées des segments retenus + tranche chaude ; un trou de rétention lève `InvalidOperationException` |
+| `TryCompactAsync(id, atVersion)` | découpe `(BaseVersion, atVersion]` dans un nouveau segment immuable et avance la base |
+| `ListSegmentsAsync(id)` / `ReadSegmentAsync(id, ordinal)` | liste des `StreamSegment` retenus / événements vérifiés d'un segment |
+| `TryDeleteSegmentAsync(id, ordinal)` | rétention : supprimer UN segment entier, le plus ancien uniquement |
+
+- **Versions absolues + BaseVersion.** Après une découpe le flux chaud contient les versions
+  `BaseVersion+1..End`. `GetVersionAsync`, `IEventCursor.End`/`CurrentVersion`,
+  `EventLogTail.End`/`EventLogRange.End` et `AppendAsync` parlent en versions ABSOLUES. `LoadAsync`,
+  `IEventLogReader`, `IEventLogTailReader` et le lecteur d'offset ne servent QUE la tranche chaude :
+  un `fromVersion` à/en dessous de la base saute le préfixe archivé, et une demande tail/plage dans
+  l'archive répond vide (jamais une erreur). La lecture inter-segments passe par `LoadFullHistoryAsync`
+  ou `ReadSegmentAsync`.
+- **Segments immuables et contigus.** Une découpe = un segment couvrant `(FromVersion, ToVersion]`
+  (borne basse exclue, haute incluse) ; des segments retenus consécutifs vérifient
+  `S[n].ToVersion == S[n+1].FromVersion`, et un segment contient exactement `ToVersion - FromVersion`
+  événements en octets bruts du flux chaud (jamais réencodés). La rétention supprime uniquement le
+  segment entier LE PLUS ANCIEN ; le manifeste est mis à jour atomiquement AVANT la suppression du fichier.
+- **Ordre sûr en cas de crash.** instantané durable → segment temp+fsync+rename → manifeste
+  temp+fsync+rename → flux chaud temp+fsync+rename. Un crash laisse soit un segment orphelin invisible
+  (adopté par la découpe suivante de même version si son en-tête correspond), soit un manifeste en
+  avance sur l'en-tête chaud (les lectures font foi de l'en-tête ; la découpe suivante répare le flux
+  chaud). Rien n'est perdu ni renuméroté.
+- **L'instantané fait partie de la vérité ; la porte de secours ne se tait jamais.** L'instantané reste
+  lisible et une découpe n'y touche jamais. Un instantané manquant, rejeté ou antérieur à la base
+  retombe sur `LoadFullHistoryAsync` (segments retenus + tranche chaude) ; si la rétention a supprimé le
+  préfixe nécessaire pour atteindre la version 1, `GetAsync` lève `InvalidOperationException` — jamais
+  `null` ni un état partiel. Conservé un instantané couvrant tout préfixe que vous supprimez.
+- **Disposition JSONL et compatibilité.** `JsonlEventStore` implémente `ICompactedEventStore` ; sa racine
+  de segments est par défaut `<root>-segments` (surcharge avec `JsonlEventStoreOptions.SegmentRoot` ;
+  jamais dans `ArchiveRoot`), contenant `<actorId>/manifest.json` et `<actorId>/seg-00000001.jsonl`.
+  La première découpe ajoute l'en-tête `#!PASTREAM/1 base=<n> kind=<kind>` en tête du flux chaud (écrit
+  atomiquement avec la troncature), les anciens flux restant identiques octet pour octet avec base 0.
+  **Les versions antérieures à 2026.19.0 ne peuvent pas lire un flux compacté** (échec bruyant) ;
+  mettez à jour avant de compacter, ou rétrogradez seulement après avoir restauré une copie non compactée.
+  Archiver un flux compacté ne déplace que le flux chaud et son instantané ; le répertoire de segments
+  reste en place.
 ### SagaActor (Coordonnateur à durée de vie finie)
 
 `SagaActor extends EventSourcedActor` — pour des opérations inter-agrégats avec un cycle de vie fini. Contrairement à un EventSourcedActor ordinaire dont la boîte aux lettres tourne indéfiniment, un SagaActor **s'arrête automatiquement** une fois que le framework a persisté son événement terminal.

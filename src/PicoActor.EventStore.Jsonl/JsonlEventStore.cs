@@ -63,7 +63,7 @@ namespace PicoActor.EventStore.Jsonl;
 /// never one per call.
 /// </para>
 /// </summary>
-public sealed class JsonlEventStore<TEventBase>
+public sealed partial class JsonlEventStore<TEventBase>
     : IEventStore,
         IEventLogReader,
         IEventLogOffsetReader,
@@ -71,7 +71,8 @@ public sealed class JsonlEventStore<TEventBase>
         IEventStoreSnapshot,
         IEventStoreSnapshotSections,
         IEventLogTailReader,
-        IArchivedStreamStore
+        IArchivedStreamStore,
+        ICompactedEventStore
     where TEventBase : class, IEvent
 {
     // The name grammar lives in JsonlNames: one spelling of the suffix for the store and the
@@ -91,6 +92,7 @@ public sealed class JsonlEventStore<TEventBase>
     private readonly string _archiveRoot;
     private readonly string _archiveSnapshotRoot;
     private readonly string _markRoot;
+    private readonly string _segmentRoot;
     private readonly ConcurrentDictionary<Guid, ulong> _markBuckets = new();
     private readonly JsonlEventStoreOptions _options;
     private readonly ILogger? _logger;
@@ -215,6 +217,39 @@ public sealed class JsonlEventStore<TEventBase>
 
         _archiveSnapshotRoot = _archiveRoot + "-snapshots";
         _markRoot = _root + "-marks";
+
+        // The compaction SEGMENT root: a sibling of the hot root (<root>-segments), like the snapshot
+        // and mark siblings, and NEVER inside the cold archive root — that root's flat *.jsonl scan is
+        // the terminal-stream archive, and segment files there would pollute ListArchivedAsync.
+        if (options.SegmentRoot is { } configuredSegmentRoot)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(
+                configuredSegmentRoot,
+                nameof(JsonlEventStoreOptions.SegmentRoot)
+            );
+            _segmentRoot = Path.TrimEndingDirectorySeparator(
+                Path.GetFullPath(configuredSegmentRoot)
+            );
+        }
+        else
+            _segmentRoot = _root + "-segments";
+
+        if (
+            _segmentRoot == _root
+            || _segmentRoot == _snapshotRoot
+            || _segmentRoot == _archiveRoot
+            || _segmentRoot == _archiveSnapshotRoot
+            || _segmentRoot == _markRoot
+        )
+        {
+            throw new ArgumentException(
+                $"'{nameof(JsonlEventStoreOptions.SegmentRoot)}' resolved to '{_segmentRoot}', which "
+                    + "is already a root this store owns (the store root, snapshot, archive or mark "
+                    + "root). Point it at a directory of its own.",
+                nameof(options)
+            );
+        }
+
         _locks = new JsonlLockTable(options.MaxAggregateLocks);
         _options = options;
         _logger = options.Logger;
@@ -537,13 +572,13 @@ public sealed class JsonlEventStore<TEventBase>
             if (!entry.Seeded)
             {
                 var seed = ScanStream(stream, fromVersion: 1, streamPath);
-                entry.Seed(seed.Count, length);
+                entry.Seed(seed.End, length);
                 scanReportedTornTail = seed.TornTail;
             }
             else if (entry.Length != length)
             {
                 var observed = ScanStream(stream, fromVersion: 1, streamPath);
-                entry.Seed(observed.Count, length);
+                entry.Seed(observed.End, length);
                 throw new ConcurrencyException(actorId, expectedVersion, entry.Count);
             }
 
@@ -684,7 +719,7 @@ public sealed class JsonlEventStore<TEventBase>
         using (stream)
         {
             var length = stream.Length;
-            return (ScanStream(stream, fromVersion: 1, path).Count, length);
+            return (ScanStream(stream, fromVersion: 1, path).End, length);
         }
     }
 
@@ -709,6 +744,8 @@ public sealed class JsonlEventStore<TEventBase>
 
         var events = new List<IEvent>();
         await using var stream = OpenRead(path);
+        // Skip a compacted stream's header line (no header -> position stays 0).
+        JsonlStreamHeader.ReadAtStart(stream);
         var scanner = new JsonlLineScanner(stream);
 
         while (await scanner.MoveNextAsync(CancellationToken.None).ConfigureAwait(false))
@@ -740,7 +777,32 @@ public sealed class JsonlEventStore<TEventBase>
     public async ValueTask<IEvent?> PeekFirstAsync(Guid actorId)
     {
         var path = ExistingPathFor(actorId);
-        return path is null ? null : await PeekFirstAtAsync(path).ConfigureAwait(false);
+        if (path is null)
+            return null;
+
+        await using var stream = OpenRead(path, UnbufferedBytes);
+        var header = JsonlStreamHeader.ReadAtStart(stream);
+
+        // A compacted stream's logical first event: version 1 from the first retained segment while it
+        // covers version 1. Retention deleting that segment moves the answer to the hot slice's first
+        // event below — "the earliest event still HELD".
+        if (header.BaseVersion > 0)
+        {
+            var manifest = ReadManifestCore(actorId);
+            if (manifest is { Segments.Count: > 0 } && manifest.Segments[0].FromVersion == 0)
+            {
+                var first = await ReadSegmentCoreAsync(
+                        actorId,
+                        manifest.Segments[0],
+                        CancellationToken.None
+                    )
+                    .ConfigureAwait(false);
+                if (first.Count > 0)
+                    return first[0];
+            }
+        }
+
+        return await ReadFirstEventFromAsync(stream, path).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -780,13 +842,22 @@ public sealed class JsonlEventStore<TEventBase>
             return null;
         }
 
-        // A first-line peek reads ~40 bytes and stops, so the buffer is the size of THAT question — and
-        // it is POOLED, because this runs once per stream in a directory that can hold thousands.
+        await using var handle = stream;
+        JsonlStreamHeader.ReadAtStart(handle);
+        return await ReadFirstEventFromAsync(handle, path).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Read the first deserializable event of the stream from its CURRENT position (after a header line
+    /// when there is one). The pooled buffer is the size of the question and the answer is a view, so a
+    /// peek pays one small read and no per-line copy.
+    /// </summary>
+    private async ValueTask<IEvent?> ReadFirstEventFromAsync(FileStream stream, string path)
+    {
         var buffer = ArrayPool<byte>.Shared.Rent(JsonlLineScanner.FirstLineBytes);
         try
         {
-            await using var handle = stream;
-            var scanner = new JsonlLineScanner(handle, buffer, syncReads: true);
+            var scanner = new JsonlLineScanner(stream, buffer, syncReads: true);
 
             while (await scanner.MoveNextAsync(CancellationToken.None).ConfigureAwait(false))
             {
@@ -821,6 +892,48 @@ public sealed class JsonlEventStore<TEventBase>
         }
     }
 
+    /// <summary>
+    /// The LOGICAL stream kind of one stream file in ONE open: the header's persisted kind for a
+    /// compacted stream (zero event parsing), otherwise the concrete type of the first deserializable
+    /// event — the same answer <see cref="PeekFirstAtAsync"/> produced for enumeration. Null when the
+    /// file vanished, has a damaged header or yields no first event.
+    /// </summary>
+    private async ValueTask<string?> StreamKindAtAsync(string path)
+    {
+        FileStream stream;
+        try
+        {
+            stream = OpenRead(path, UnbufferedBytes);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+        catch (UnauthorizedAccessException) when (Directory.Exists(path))
+        {
+            ThrowIfOccupiedByDirectory(path);
+            return null;
+        }
+
+        await using var handle = stream;
+        try
+        {
+            var header = JsonlStreamHeader.ReadAtStart(handle);
+            if (header.Kind is { Length: > 0 } kind)
+                return kind;
+        }
+        catch (InvalidDataException ex)
+        {
+            _logger?.Warning(
+                $"The first line of '{path}' is not a readable stream header: {ex.Message}"
+            );
+            return null;
+        }
+
+        var first = await ReadFirstEventFromAsync(handle, path).ConfigureAwait(false);
+        return first?.GetType().Name;
+    }
+
     /// <inheritdoc/>
     ValueTask<IEvent?> IEventLogReader.PeekFirstAsync(Guid actorId, CancellationToken ct)
     {
@@ -844,7 +957,7 @@ public sealed class JsonlEventStore<TEventBase>
             return new ValueTask<ulong>(0UL);
 
         using var stream = OpenRead(path);
-        return new ValueTask<ulong>(ScanStream(stream, fromVersion: 1, path).Count);
+        return new ValueTask<ulong>(ScanStream(stream, fromVersion: 1, path).End);
     }
 
     /// <inheritdoc/>
@@ -881,21 +994,30 @@ public sealed class JsonlEventStore<TEventBase>
         var stream = OpenRead(path);
         try
         {
-            // ONE pass records both the length (End) and where fromVersion starts, so a tail rebuild
-            // reads the head as bytes only — it is never deserialized.
-            var scan = ScanStream(stream, fromVersion, path);
+            var header = JsonlStreamHeader.ReadAtStart(stream);
+            // Absolute fromVersion; at/below the base skips the archived prefix, so the hot-relative
+            // position is (first - base).
+            var first = Math.Max(fromVersion, header.BaseVersion + 1);
+            var scan = ScanHotSlices(
+                stream,
+                first - header.BaseVersion,
+                header,
+                stream.Position,
+                path
+            );
             stream.Position = scan.Offset;
 
+            var end = scan.End;
             // Clamped BEFORE the subtraction: past the end is a legal empty cursor (the rollback path
-            // opens at snapshot.Version + 1) whose End is still the real length.
-            var capacity = fromVersion > scan.Count ? 0 : scan.Count - fromVersion + 1;
+            // opens at snapshot.Version + 1) whose End is still the real absolute end.
+            var capacity = end >= first ? end - first + 1 : 0;
 
             return new ValueTask<IEventCursor>(
                 new JsonlCursor(
                     stream,
-                    scan.Count,
+                    end,
                     capacity,
-                    fromVersion,
+                    first,
                     line => DeserializeLine(line, path),
                     () => ReportTornTail(path)
                 )
@@ -964,7 +1086,33 @@ public sealed class JsonlEventStore<TEventBase>
         var stream = OpenRead(path);
         try
         {
+            var header = JsonlStreamHeader.ReadAtStart(stream);
             var length = stream.Length;
+
+            // Defense in depth: a snapshot older than the base carries a position for the OLD numbering
+            // (and a pre-cut file); its offset is not believed. The version-open scan takes over.
+            if (firstVersion <= header.BaseVersion)
+            {
+                _logger?.Warning(
+                    $"Ignoring the byte offset {byteOffset} recorded for aggregate '{actorId:D}' in "
+                        + $"'{path}': the snapshot covers version {firstVersion - 1}, at or below the "
+                        + $"stream's base version {header.BaseVersion}. Falling back to counting its lines."
+                );
+                stream.Dispose();
+                return new ValueTask<IEventCursor?>((IEventCursor?)null);
+            }
+
+            // A position inside the header line is not an event line of the hot slice.
+            if (header.Present && byteOffset < header.Length)
+            {
+                _logger?.Warning(
+                    $"Ignoring the byte offset {byteOffset} recorded for aggregate '{actorId:D}' in "
+                        + $"'{path}': it points inside the stream header "
+                        + $"({header.Length} bytes). Falling back to counting its lines."
+                );
+                stream.Dispose();
+                return new ValueTask<IEventCursor?>((IEventCursor?)null);
+            }
 
             // I2, asked as two questions: is the position inside the file, and is it the first byte of a
             // line? Position 0 needs no evidence — it is the start of the stream by definition.
@@ -1030,10 +1178,19 @@ public sealed class JsonlEventStore<TEventBase>
     public ValueTask<ActorSnapshot?> LoadSnapshotAsync(Guid actorId, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
+        return new ValueTask<ActorSnapshot?>(LoadSnapshotCore(actorId));
+    }
 
+    /// <summary>
+    /// The lock-free snapshot read shared by <see cref="LoadSnapshotAsync"/> and the cut's precondition
+    /// check (<see cref="TryCompactAsync"/> runs inside the per-actor gate, so calling the public loader
+    /// there would try to re-enter a gate it already holds).
+    /// </summary>
+    private ActorSnapshot? LoadSnapshotCore(Guid actorId)
+    {
         var path = SnapshotPathFor(actorId);
         if (!File.Exists(path))
-            return new ValueTask<ActorSnapshot?>((ActorSnapshot?)null);
+            return null;
 
         byte[] file;
         try
@@ -1044,7 +1201,7 @@ public sealed class JsonlEventStore<TEventBase>
         {
             // Same answer as an unreadable snapshot: accelerate nothing, replay the stream.
             _logger?.Warning($"Ignoring unreadable snapshot '{path}': {ex.Message}");
-            return new ValueTask<ActorSnapshot?>((ActorSnapshot?)null);
+            return null;
         }
 
         if (
@@ -1055,7 +1212,7 @@ public sealed class JsonlEventStore<TEventBase>
                 out var calibration
             )
         )
-            return new ValueTask<ActorSnapshot?>((ActorSnapshot?)null);
+            return null;
 
         var snapshot = new ActorSnapshot(version, payload)
         {
@@ -1100,7 +1257,7 @@ public sealed class JsonlEventStore<TEventBase>
             snapshot = snapshot with { StreamOffset = 0, StreamLength = 0 };
         }
 
-        return new ValueTask<ActorSnapshot?>(snapshot);
+        return snapshot;
     }
 
     /// <summary>
@@ -1153,6 +1310,23 @@ public sealed class JsonlEventStore<TEventBase>
 
         using var stream = OpenRead(streamPath);
         var length = stream.Length;
+
+        try
+        {
+            var header = JsonlStreamHeader.ReadAtStart(stream);
+            if (header.BaseVersion > 0 && snapshot.Version <= header.BaseVersion)
+            {
+                problem =
+                    $"the snapshot covers version {snapshot.Version}, at or below the stream's current "
+                    + $"base version {header.BaseVersion} (the stream was compacted after it was written)";
+                return false;
+            }
+        }
+        catch (InvalidDataException ex)
+        {
+            problem = $"the stream header is unreadable ({ex.Message})";
+            return false;
+        }
 
         if (snapshot.StreamOffset > length)
         {
@@ -1321,7 +1495,7 @@ public sealed class JsonlEventStore<TEventBase>
     /// serialize into a buffer it reuses, and keeping the reference would let the next snapshot rewrite
     /// the file this one just wrote.
     /// </remarks>
-    public ValueTask SaveSnapshotAsync(
+    public async ValueTask SaveSnapshotAsync(
         Guid actorId,
         ActorSnapshot snapshot,
         CancellationToken ct = default
@@ -1330,6 +1504,24 @@ public sealed class JsonlEventStore<TEventBase>
         ArgumentNullException.ThrowIfNull(snapshot);
         ct.ThrowIfCancellationRequested();
 
+        // The per-actor gate serializes a snapshot save with a cut (its precondition), an append, an
+        // archive/restore and another snapshot save: without it a cut validating snapshot V could be
+        // queued behind a save overwriting it with V2 between the check and the segment write.
+        var entry = _locks.Acquire(actorId);
+        await entry.Gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            SaveSnapshotCore(actorId, snapshot);
+        }
+        finally
+        {
+            entry.Gate.Release();
+            _locks.Release(entry);
+        }
+    }
+
+    private void SaveSnapshotCore(Guid actorId, ActorSnapshot snapshot)
+    {
         // THE CALIBRATION IS ATTACHED, NEVER COMPUTED (I6): the position the append path recorded for
         // THIS version, and only for this version. A fresh process, a restored store or a snapshot of a
         // version this instance never appended has nothing to attach and writes 0 = "unknown" — the
@@ -1373,7 +1565,6 @@ public sealed class JsonlEventStore<TEventBase>
             calibration
         );
         JsonlSnapshotFile.WriteAtomic(SnapshotPathFor(actorId), bytes);
-        return default;
     }
 
     /// <inheritdoc/>
@@ -1381,7 +1572,7 @@ public sealed class JsonlEventStore<TEventBase>
     /// The payload is the sections concatenated in order — the same bytes <see cref="SaveSnapshotAsync(Guid, ActorSnapshot, CancellationToken)"/>
     /// would write — and the sections are COPIED into the encoded file before this returns.
     /// </remarks>
-    public ValueTask SaveSnapshotAsync(
+    public async ValueTask SaveSnapshotAsync(
         Guid actorId,
         ActorSnapshotSections snapshot,
         CancellationToken ct = default
@@ -1394,6 +1585,21 @@ public sealed class JsonlEventStore<TEventBase>
         foreach (var section in snapshot.Sections)
             ArgumentNullException.ThrowIfNull(section);
 
+        var entry = _locks.Acquire(actorId);
+        await entry.Gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            SaveSnapshotSectionsCore(actorId, snapshot);
+        }
+        finally
+        {
+            entry.Gate.Release();
+            _locks.Release(entry);
+        }
+    }
+
+    private void SaveSnapshotSectionsCore(Guid actorId, ActorSnapshotSections snapshot)
+    {
         // Same calibration rule as the single-payload save: only a position THIS store's append path
         // recorded for THIS version is attached; anything else is 0 = "unknown", and the rebuild scans.
         var calibration =
@@ -1428,7 +1634,6 @@ public sealed class JsonlEventStore<TEventBase>
             calibration
         );
         JsonlSnapshotFile.WriteAtomic(SnapshotPathFor(actorId), bytes);
-        return default;
     }
 
     /// <inheritdoc/>
@@ -1784,10 +1989,13 @@ public sealed class JsonlEventStore<TEventBase>
             // CANONICAL spelling — so the path string it builds is byte-identical to the one the id
             // would build, and every other spelling (a hex-case variant, which the name grammar
             // accepts) falls back to the full derivation, exactly as before.
-            var first = IsCanonicalIdOnlyName(entry.Id, entry.File.Name)
-                ? await PeekFirstAtAsync(Path.Combine(_root, entry.File.Name)).ConfigureAwait(false)
-                : await PeekFirstAsync(entry.Id).ConfigureAwait(false);
-            if (first is not null && first.GetType().Name == firstEventType)
+            // The stream KIND comes from the header when the stream is compacted (zero event parsing),
+            // and falls back to the first event's type name for an uncompacted stream.
+            var kind = IsCanonicalIdOnlyName(entry.Id, entry.File.Name)
+                ? await StreamKindAtAsync(Path.Combine(_root, entry.File.Name))
+                    .ConfigureAwait(false)
+                : await StreamKindAtAsync(IdOnlyPathFor(entry.Id)).ConfigureAwait(false);
+            if (kind is not null && kind == firstEventType)
                 result.Add(entry.Id);
         }
 
@@ -2018,11 +2226,10 @@ public sealed class JsonlEventStore<TEventBase>
                 continue;
             }
 
-            var first = await PeekFirstAtAsync(entry.Path).ConfigureAwait(false);
-            if (
-                first is not null
-                && string.Equals(first.GetType().Name, streamKind, StringComparison.Ordinal)
-            )
+            // A compacted archived stream carries its logical kind in the cold header; an old cold
+            // stream falls back to its first event's type name.
+            var kind = await StreamKindAtAsync(entry.Path).ConfigureAwait(false);
+            if (kind is not null && string.Equals(kind, streamKind, StringComparison.Ordinal))
                 result.Add(id);
         }
 
@@ -2170,14 +2377,26 @@ public sealed class JsonlEventStore<TEventBase>
             return null;
 
         await using var stream = OpenRead(path);
+        var header = JsonlStreamHeader.ReadAtStart(stream);
         var end = StreamEnd(stream, path, actorId);
-        if (end == 0)
-            return new EventLogTail(0, []);
+        if (end == header.BaseVersion)
+            return new EventLogTail(end, []);
 
-        var take = Math.Min((ulong)maxEvents, end);
+        // HOT SLICE ONLY, ABSOLUTE end: take the last maxEvents of the hot slice (versions
+        // Base+1..End). An archived version is never reached from this port.
+        var hotCount = end - header.BaseVersion;
+        var take = Math.Min((ulong)maxEvents, hotCount);
         var first = end - take + 1;
         var offset =
-            first <= 1 ? 0 : JsonlReverseScan.FindVersionStart(stream, stream.Length, end, first);
+            first <= header.BaseVersion + 1
+                ? header.Length
+                : JsonlReverseScan.FindVersionStart(
+                    stream,
+                    stream.Length,
+                    end,
+                    first,
+                    header.Length
+                );
 
         stream.Position = offset;
         var events = await ReadEventsAtAsync(stream, path, first, take, ct).ConfigureAwait(false);
@@ -2212,30 +2431,33 @@ public sealed class JsonlEventStore<TEventBase>
             return null;
 
         await using var stream = OpenRead(path);
+        var header = JsonlStreamHeader.ReadAtStart(stream);
         var end = StreamEnd(stream, path, actorId);
 
-        if (toVersion < fromVersion || fromVersion > end)
+        // Absolute range clamped to the HOT slice: versions at/below the base are archived and answer
+        // an EMPTY list (never an error); a range fully inside the archive is empty for the same reason.
+        var low = Math.Max(fromVersion, header.BaseVersion + 1);
+        var last = Math.Min(toVersion, end);
+        if (toVersion < fromVersion || low > end || last < low)
             return new EventLogRange(end, []);
 
-        var last = Math.Min(toVersion, end);
-        var count = last - fromVersion + 1;
+        var count = last - low + 1;
         var offset =
-            fromVersion <= 1 ? 0
-            : end - fromVersion <= fromVersion
-                ? JsonlReverseScan.FindVersionStart(stream, stream.Length, end, fromVersion)
-            : ForwardStart(stream, fromVersion);
+            low <= header.BaseVersion + 1 ? header.Length
+            : end - low <= low - header.BaseVersion
+                ? JsonlReverseScan.FindVersionStart(stream, stream.Length, end, low, header.Length)
+            : ForwardStart(stream, low, header);
 
         stream.Position = offset;
-        var events = await ReadEventsAtAsync(stream, path, fromVersion, count, ct)
-            .ConfigureAwait(false);
+        var events = await ReadEventsAtAsync(stream, path, low, count, ct).ConfigureAwait(false);
         return new EventLogRange(end, events);
     }
 
     /// <summary>The byte offset at which <paramref name="fromVersion"/> starts by a forward byte scan.</summary>
-    private static long ForwardStart(FileStream stream, ulong fromVersion)
+    private static long ForwardStart(FileStream stream, ulong fromVersion, StreamHeader header)
     {
-        stream.Position = 0;
-        return JsonlLines.Scan(stream, fromVersion).Offset;
+        stream.Position = header.Length;
+        return JsonlLines.Scan(stream, fromVersion - header.BaseVersion, header.Length).Offset;
     }
 
     /// <summary>
@@ -2277,21 +2499,26 @@ public sealed class JsonlEventStore<TEventBase>
     /// </summary>
     private ulong StreamEnd(FileStream stream, string path, Guid actorId)
     {
+        var header = JsonlStreamHeader.ReadAtStart(stream);
         if (
             JsonlTailMark.TryRead(MarkPathFor(actorId), out var mark)
-            && TrustedTailMark(stream, path, mark)
+            && TrustedTailMark(stream, path, mark, header)
         )
         {
             // Everything before the mark's length is vouched for; only the tail after it is counted —
             // normally nothing, because the mark is written by the last append that crossed the stride.
+            // mark.Version is the ABSOLUTE end version.
             stream.Position = mark.Length;
-            var tail = ScanStream(stream, fromVersion: 1, path);
+            var tail = JsonlLines.Scan(stream, fromVersion: 1, mark.Length);
+            if (tail.TornTail)
+                ReportTornTail(path);
             return mark.Version + tail.Count;
         }
 
-        // A refused mark leaves the stream wherever its own probe read to: the scan must start at 0.
-        stream.Position = 0;
-        return ScanStream(stream, fromVersion: 1, path).Count;
+        // A refused mark leaves the stream wherever its own probe read to: scan the hot slice from the
+        // header end and add the base back.
+        stream.Position = header.Length;
+        return header.BaseVersion + ScanHotSlices(stream, 1, header, header.Length, path).Count;
     }
 
     /// <summary>
@@ -2300,9 +2527,20 @@ public sealed class JsonlEventStore<TEventBase>
     /// truncated stream fails here), and the prefix before it still hashes to the recorded witness (a
     /// prefix rewritten into another history fails here).
     /// </summary>
-    private static bool TrustedTailMark(FileStream stream, string path, JsonlTailMark.Mark mark)
+    private static bool TrustedTailMark(
+        FileStream stream,
+        string path,
+        JsonlTailMark.Mark mark,
+        StreamHeader header
+    )
     {
         if (mark.Length > stream.Length)
+            return false;
+
+        if (mark.Length < header.Length)
+            return false;
+
+        if (mark.Version < header.BaseVersion)
             return false;
 
         if (mark.Length > 0)
@@ -3707,24 +3945,55 @@ public sealed class JsonlEventStore<TEventBase>
     /// <c>fromVersion</c> starts, and whether the pass reported a torn tail — the append's repair step
     /// needs to know, so one fragment is never reported twice for one append.
     /// </summary>
-    private readonly record struct Scan(ulong Count, long Offset, bool TornTail);
+    private readonly record struct Scan(
+        ulong Count,
+        ulong BaseVersion,
+        long HeaderLength,
+        long Offset,
+        bool TornTail,
+        long EndOffset
+    )
+    {
+        internal ulong End => BaseVersion + Count;
+    }
 
     /// <summary>
-    /// Count complete, non-blank, newline-terminated lines and record the byte offset at which the
-    /// <paramref name="fromVersion"/>-th event starts. No JSON validation: the count is a LINE count
-    /// (the documented relaxation of "version == the loader's count").
+    /// Read the stream header at the START of <paramref name="stream"/> and count the HOT slice after it,
+    /// recording the absolute byte offset at which the <paramref name="fromVersion"/>-th hot event starts.
+    /// <paramref name="fromVersion"/> is HOT-RELATIVE (1 = the first hot event); offsets are absolute file
+    /// offsets. No JSON validation: the count is a LINE count.
     /// </summary>
     private Scan ScanStream(Stream stream, ulong fromVersion, string path)
     {
-        // The walk itself lives in JsonlLines (the ONE line rule): the counting stays here a REPORT, so
-        // the torn-tail warning and the counter are raised exactly where they always were — once per pass
-        // that saw a fragment — whatever the scan does internally.
-        var scanned = JsonlLines.Scan(stream, fromVersion);
+        var header = JsonlStreamHeader.ReadAtStart(stream);
+        return ScanHotSlices(stream, fromVersion, header, header.Length, path);
+    }
 
+    /// <summary>
+    /// The same pass over a stream positioned at <paramref name="startOffset"/> (after the header line,
+    /// or at a verified tail mark's length). The walk itself lives in JsonlLines (the ONE line rule); the
+    /// torn-tail warning and counter are raised once per pass that saw a fragment.
+    /// </summary>
+    private Scan ScanHotSlices(
+        Stream stream,
+        ulong fromVersion,
+        StreamHeader header,
+        long startOffset,
+        string path
+    )
+    {
+        var scanned = JsonlLines.Scan(stream, fromVersion, startOffset);
         if (scanned.TornTail)
             ReportTornTail(path);
 
-        return new Scan(scanned.Count, scanned.Offset, scanned.TornTail);
+        return new Scan(
+            scanned.Count,
+            header.BaseVersion,
+            header.Length,
+            scanned.Offset,
+            scanned.TornTail,
+            scanned.EndOffset
+        );
     }
 
     private void ReportTornTail(string path)

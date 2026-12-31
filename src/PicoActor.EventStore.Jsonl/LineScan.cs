@@ -12,7 +12,10 @@ namespace PicoActor.EventStore.Jsonl;
 /// a different read of the file than its offset.
 /// </para>
 /// </summary>
-/// <param name="Count">Terminated, non-blank line count — the stream's version.</param>
+/// <param name="Count">Terminated, non-blank line count — the hot slice's event count (or the stream's
+/// version when the scan started at offset 0 on an uncompacted stream).</param>
 /// <param name="Offset">First byte of the <c>fromVersion</c>-th event; past the end, the last line start.</param>
 /// <param name="TornTail">True when bytes follow the final newline (they are NOT counted).</param>
-internal readonly record struct LineScan(ulong Count, long Offset, bool TornTail);
+/// <param name="EndOffset">Byte offset just past the newline of the last complete, non-blank line
+/// (equals the start offset when the scan saw no event) — the exact byte a raw tail slice ends at.</param>
+internal readonly record struct LineScan(ulong Count, long Offset, bool TornTail, long EndOffset);

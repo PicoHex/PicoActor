@@ -197,10 +197,12 @@ OnMessageAsync → RaiseEvent(기록만, 상태 변경 없음)
 
 긴 스트림에서는 재구성할 때마다 모든 이벤트를 리플레이하는 것이 복구 비용이 됩니다.
 스냅샷은 액터가 N개의 영속화된 이벤트마다 저장하는 불투명한 페이로드이며,
-재구성 시 이를 복원하고 꼬리 부분만 리플레이합니다. 스냅샷은 **오직 가속**을 위한
-것입니다: 이벤트 스트림은 절대 잘리지 않고, 애그리거트당 최대 하나의 스냅샷만
-유지되며, 스냅샷이 없거나 손상되었거나 범위를 벗어나면 전체 리플레이로
-폴백합니다.
+재구성 시 이를 복원하고 꼬리 부분만 리플레이합니다. 스냅샷 자체는 이력을 자르지 않습니다:
+애그리거트당 최대 하나의 스냅샷만 유지되며, 스냅샷이 없거나 손상되었거나 범위를 벗어나면
+전체 리플레이로 폴백합니다. 선택 기능 `ICompactedEventStore`를 선언한 스토어에서만
+애플리케이션이 `TryCompactAsync`로 스냅샷이 덮는 접두사를 불변 세그먼트로 아카이브할 수 있습니다
+(아래 「스트림 컴팩션(ICompactedEventStore)」 참고). 해당 기능을 선언하지 않는 스토어에서는
+이벤트 스트림이 절대 잘리지 않습니다.
 
 ```csharp
 public sealed class Counter : EventSourcedActor
@@ -288,7 +290,7 @@ while (await cursor.MoveNextAsync())
 `PicoActor.EventStore.Jsonl`은 집계마다 추가 전용 JSONL 파일 하나
 (`<root>/<aggregateId>.jsonl`, 한 줄에 JSON 객체 하나)를 유지하고, 스냅샷은 인접한
 `<root>-snapshots` 디렉터리에 sidecar로 원자적으로 기록합니다. `IEventStore`,
-`IEventLogReader`, `IEventStoreSnapshot`, `IEventStoreEnumerator`를 구현하고 AOT 안전
+`IEventLogReader`, `IEventStoreSnapshot`, `IEventStoreEnumerator`, `IArchivedStreamStore`, `ICompactedEventStore`를 구현하고 AOT 안전
 (PicoJetson 소스 생성)이며 **단일 프로세스**입니다: 같은 디렉터리에 대한 두 store 인스턴스는
 게이트를 공유하지 않으므로 동시 쓰기는 스트림을 찢지 않고 명확하게 실패합니다.
 
@@ -338,10 +340,16 @@ var system = new ActorSystem(new ActorSystemOptions { EventStore = store });
   다음 추가에서 한 번 다시 스캔할 뿐이며 정확성에는 영향이 없습니다. `Logger`는 DI의
   `ILoggerFactory`와 독립적입니다: 저장소의 경고를 자신의 로그에서 보려면 같은 logger를
   명시적으로 전달하세요.
-- 이번 릴리스 범위 밖: 다중 프로세스 쓰기, 보존/삭제/컴팩션(스트림 아카이브 이동은 선택 기능 — 아래 「아카이브된 스트림」 참고), 외래(비이벤트) 줄, 암호화/압축.
+- 이번 릴리스 범위 밖: 다중 프로세스 쓰기, 외래(비이벤트) 줄, 암호화/압축(보존/삭제는 애플리케이션 정책이고 아카이브와 스트림 컴팩션은 선택 기능 — 아래 「아카이브된 스트림」·「스트림 컴팩션」 참고).
   프레임워크 이벤트에 **두 번째 코덱은 필요 없습니다**: 바인딩은 store 패키지에서 생성된 직렬화기로
   라우팅할 뿐입니다(아래 "Framework events" 참고).
 
+- **스트림 컴팩션은 선택 사항(`ICompactedEventStore`)입니다.** `JsonlEventStore`도 이 능력을 구현합니다:
+  스냅샷이 덮는 접두사를 불변 세그먼트 `<root>-segments/<actorId>/seg-00000001.jsonl`로 자르고
+  원자적 JSON `<root>-segments/<actorId>/manifest.json`으로 관리합니다. 핫 스트림 첫 줄에는
+  `#!PASTREAM/1 base=<n> kind=<kind>`가 붙고 버전은 절대 번호로 이어집니다. 세그먼트는 다시 쓰이지 않으며,
+  보존(`TryDeleteSegmentAsync`)은 가장 오래된 세그먼트 하나만 통째로 삭제합니다. 2026.19.0 이전 릴리스는
+  압축 스트림을 읽지 못합니다(크게 실패). 자세한 내용은 아래 「스트림 컴팩션」.
 #### Stream naming（스트림 파일 이름 규칙, `FileNameFormat`）
 
 `JsonlEventStoreOptions.FileNameFormat` 은 스트림 **파일의 이름을 어떻게 붙일지** 고릅니다. 줄
@@ -528,7 +536,7 @@ var terminal = system.IsTerminalEvent<SessionActor>(tail!.Events[^1]);
 스토어는 아카이브 능력을 **선택적으로** 선언할 수 있습니다 — 다른 선택 포트와 같이
 `store is IArchivedStreamStore` 로 탐지합니다. `IEventStore` 자체는 변하지 않으며
 `InMemoryEventStore` 는 이를 선언하지 않습니다. 아카이브는 완료된 스트림(과 스냅샷 사이드카)을
-콜드 루트로 옮기는 것뿐이며, 보존·삭제·컴팩션이 아닙니다.
+콜드 루트로 옮기는 것뿐이며, 보존·삭제가 아닙니다(컴팩션은 별도의 `ICompactedEventStore` 능력입니다).
 
 ```csharp
 // 프레임워크 게이트: 터미널 스트림만 아카이브할 수 있습니다
@@ -560,6 +568,71 @@ await archivedStore.ListArchivedAsync(nameof(SessionStarted)); // 첫 이벤트 
   다시 쓰지 않고 스트림 이름(과 `FileNameFormat` 배치)을 유지하며 restore 도 같은 배치로 되돌립니다.
 
 
+### 스트림 컴팩션(ICompactedEventStore)
+
+스토어는 컴팩션 능력을 **선택적으로** 선언할 수 있습니다 — 다른 선택 포트와 같이
+`store is ICompactedEventStore`로 탐지합니다. `IEventStore`와 `IActorSystem`은 변하지 않으며
+`InMemoryEventStore`는 선언하지 않습니다. 선언하는 스토어는 `IEventStoreSnapshot`도 구현해야 합니다:
+`atVersion`의 영속 스냅샷이 자르기의 전제이며, 자르기는 스냅샷을 다시 쓰거나 삭제하지 않습니다.
+컴팩션은 **메커니즘만** 제공합니다 — 언제 자를지, 어떤 스트림을 대상으로 할지(보통 하위 프로젝션
+소비자가 없는 index형 스트림), 보존 정책은 애플리케이션 정책입니다.
+
+```csharp
+var store = new JsonlEventStore<CounterEvent>(root);   // implements ICompactedEventStore + IEventStoreSnapshot
+if (store is ICompactedEventStore compacted)
+{
+    var snapshot = await store.LoadSnapshotAsync(id);   // the version to cut AT
+    if (snapshot is not null)
+    {
+        var outcome = await compacted.TryCompactAsync(id, snapshot.Version);
+        // CompactOutcome: Compacted | AlreadyCompacted | NotFound | NoSnapshot |
+        //                 SnapshotMismatch | VersionOutOfRange
+    }
+
+    var slice = await compacted.LoadSliceAsync(id);          // (BaseVersion, hot events, EndVersion)
+    var full = await compacted.LoadFullHistoryAsync(id);     // versions 1..End across segments + hot slice
+    var segments = await compacted.ListSegmentsAsync(id);    // retained StreamSegment list
+    var archived = await compacted.ReadSegmentAsync(id, 1);  // one immutable segment's events
+    await compacted.TryDeleteSegmentAsync(id, 1);            // retention: oldest segment only
+}
+```
+
+| 멤버 | 의미 |
+|---|---|
+| `GetBaseVersionAsync(id)` | 핫 스트림의 `BaseVersion`(0 = 미압축 / 구형식 / 없음) |
+| `LoadSliceAsync(id)` | 핫 슬라이스의 일관된 `(BaseVersion, EndVersion, Events)` |
+| `LoadFullHistoryAsync(id)` | 탈출구: 보존 세그먼트 + 핫 슬라이스에서 1..End 합성; 보존에 따른 누락은 `InvalidOperationException` |
+| `TryCompactAsync(id, atVersion)` | `(BaseVersion, atVersion]`을 새 불변 세그먼트로 자르고 base 전진 |
+| `ListSegmentsAsync(id)` / `ReadSegmentAsync(id, ordinal)` | 보존 세그먼트 목록 / 한 세그먼트의 검증된 이벤트 |
+| `TryDeleteSegmentAsync(id, ordinal)` | 보존: 가장 오래된 세그먼트 하나만 통째로 삭제 |
+
+- **절대 버전 + BaseVersion.** 자르기 후 핫 스트림은 버전 `BaseVersion+1..End`를 가집니다.
+  `GetVersionAsync`, `IEventCursor.End`/`CurrentVersion`, `EventLogTail.End`/`EventLogRange.End`,
+  `AppendAsync`는 모두 **절대 버전**입니다. `LoadAsync`, `IEventLogReader`, `IEventLogTailReader`,
+  offset reader는 **핫 슬라이스만** 대상으로 하며, `fromVersion`이 base 이하이면 아카이브 접두사를
+  건너뛰고 아카이브 안의 tail/range는 빈 결과를 답합니다(오류 아님). 세그먼트를 가로지르는 읽기는
+  `LoadFullHistoryAsync` 또는 `ReadSegmentAsync`를 사용합니다.
+- **세그먼트는 불변이고 연속입니다.** 한 번의 자르기 = `(FromVersion, ToVersion]`(왼쪽 열림, 오른쪽
+  닫힘)을 덮는 세그먼트 하나. 인접 보존 세그먼트는 `S[n].ToVersion == S[n+1].FromVersion`을 만족하고
+  세그먼트의 이벤트 수는 정확히 `ToVersion - FromVersion`이며 내용은 옛 핫 스트림의 원시 바이트입니다
+  (재인코딩 없음). 보존은 **가장 오래된** 세그먼트만 통째로 삭제하고, 파일 삭제 전에 manifest를 원자적으로
+  갱신합니다.
+- **크래시 안전 순서.** 스냅샷 durable → 세그먼트 temp+fsync+rename → manifest temp+fsync+rename →
+  핫 스트림 temp+fsync+rename. 크래시는 보이지 않는 고아 세그먼트(같은 버전의 다음 자르기에서 header가
+  일치하면 채택) 또는 manifest가 핫 header보다 앞선 상태(읽기는 header를 신뢰하고 다음 자르기가 핫을
+  자가 치유)만 남기며, 데이터와 번호를 잃지 않습니다.
+- **스냅샷은 진실의 일부이며 탈출구는 조용하지 않습니다.** 스냅샷은 계속 읽히고 자르기는 건드리지
+  않습니다. 스냅샷이 없거나 거부되거나 base보다 오래되면 `LoadFullHistoryAsync`(보존 세그먼트 + 핫
+  슬라이스)로 폴백합니다. 보존이 버전 1까지의 접두사를 삭제했다면 `GetAsync`는
+  `InvalidOperationException`을 던집니다 — `null`이나 부분 상태를 절대 반환하지 않습니다. 삭제할 접두사를
+  덮는 스냅샷은 보관하세요.
+- **JSONL 배치와 호환성.** `JsonlEventStore`는 `ICompactedEventStore`를 구현합니다. 세그먼트 루트는
+  기본으로 sibling `<root>-segments`(`JsonlEventStoreOptions.SegmentRoot`로 재정의, **`ArchiveRoot`
+  안에는 두지 않음**)이며 `<actorId>/manifest.json`과 `<actorId>/seg-00000001.jsonl`을 가집니다.
+  첫 자르기는 핫 스트림 첫 줄에 `#!PASTREAM/1 base=<n> kind=<kind>`를 추가하며(절단과 같은 원자적
+  rename), 옛 스트림은 바이트 그대로 유지되고 base 0입니다. **2026.19.0 이전 릴리스는 압축 스트림을
+  읽을 수 없습니다**(크게 실패). 압축 전에 업그레이드하거나 미압축 사본을 복원한 뒤 다운그레이드하세요.
+  압축된 스트림을 아카이브하면 핫 스트림과 스냅샷만 옮겨지고 세그먼트 디렉터리는 그대로 남습니다.
 ### SagaActor(유한 수명 코디네이터)
 
 `SagaActor extends EventSourcedActor` — 수명이 유한한 애그리게이트 간 작업을 위한 타입입니다. 메일박스가 영원히 동작하는 일반 EventSourcedActor 와 달리, SagaActor 는 프레임워크가 종단 이벤트를 영속화한 후 **자동으로 중지**됩니다.

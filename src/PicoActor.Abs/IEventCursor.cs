@@ -5,11 +5,14 @@ namespace PicoActor.Abs;
 /// <see cref="IEventLogReader.OpenAsync"/>. A cursor is a READ SNAPSHOT taken at open: it
 /// describes the stream as of that moment and never yields more than its <see cref="End"/>.
 /// <para>
-/// Versions are 1-based and strictly ascending — version ≡ position in the stream — so a cursor
-/// opened at <c>V</c> yields exactly the events with version in <c>[V, End]</c> while the stream
-/// is unchanged. If the stream is truncated or rolled back while the cursor is open, the cursor
-/// MAY yield fewer events (best effort, never more): callers that need a complete tail detect
-/// that with <c>End</c> instead of a per-event contract.
+/// Versions are ABSOLUTE and strictly ascending by one (adjacent events differ by 1) — an
+/// uncompacted stream is numbered from 1 so version ≡ position, while a stream whose store declares
+/// <see cref="ICompactedEventStore"/> continues above the hot slice's BaseVersion, so the first event
+/// a cursor produces can be <c>BaseVersion + 1</c> and <see cref="End"/> is the absolute end version.
+/// A cursor opened at <c>V</c> (an absolute version) yields exactly the hot events with version in
+/// <c>[max(V, BaseVersion+1), End]</c> while the stream is unchanged. If the stream is truncated or
+/// rolled back while the cursor is open, the cursor MAY yield fewer events (best effort, never more):
+/// callers that need a complete tail detect that with <see cref="End"/> instead of a per-event contract.
 /// </para>
 /// <para>
 /// A cursor owns no domain state and is cheap to dispose; <see cref="System.IAsyncDisposable.DisposeAsync"/>
@@ -21,9 +24,10 @@ namespace PicoActor.Abs;
 public interface IEventCursor : IAsyncDisposable
 {
     /// <summary>
-    /// The stream length (event count) observed by the <see cref="IEventLogReader.OpenAsync"/>
-    /// that created this cursor. It never changes for the cursor's lifetime and the cursor MUST
-    /// NOT yield more events than this.
+    /// The stream's ABSOLUTE end version (the version of its last event; 0 for an empty/absent
+    /// stream, or the BaseVersion of a header-only compacted stream) observed by the
+    /// <see cref="IEventLogReader.OpenAsync"/> that created this cursor. It never changes for the
+    /// cursor's lifetime and the cursor MUST NOT yield more events than this.
     /// <para>
     /// This is the single-observation anchor of the rebuild path: the rollback guard
     /// (<c>snapshot.Version &gt; End</c>), the "did the drain get the whole tail" check
@@ -54,8 +58,9 @@ public interface IEventCursor : IAsyncDisposable
     IEvent Current { get; }
 
     /// <summary>
-    /// The 1-based version of <see cref="Current"/> (normally equal to the position in the
-    /// stream). Throws <see cref="System.InvalidOperationException"/> exactly when
+    /// The ABSOLUTE version of <see cref="Current"/> (adjacent produced events differ by 1; on a
+    /// compacted stream the first one is <c>max(fromVersion, BaseVersion+1)</c>). Throws
+    /// <see cref="System.InvalidOperationException"/> exactly when
     /// <see cref="Current"/> does.
     /// </summary>
     ulong CurrentVersion { get; }

@@ -106,19 +106,23 @@ internal static class JsonlReverseScan
     private const int BlockBytes = 64 * 1024;
 
     /// <summary>
-    /// The byte offset at which version <paramref name="first"/> starts, given the stream's event count
-    /// <paramref name="end"/>, walking the file's END backwards. Counts only complete, non-blank lines;
-    /// returns 0 when the stream holds fewer events than asked (the caller's own count guards that).
+    /// The byte offset at which ABSOLUTE version <paramref name="first"/> starts, given the stream's
+    /// absolute end version <paramref name="end"/>, walking the file's END backwards. Counts only
+    /// complete, non-blank lines inside the hot slice — a line starting before <paramref name="floor"/>
+    /// (the PASTREAM header's length, 0 when there is no header) is never counted. Returns
+    /// <paramref name="floor"/> when the hot slice holds fewer events than asked (the caller's own count
+    /// guards that).
     /// </summary>
     internal static long FindVersionStart(
         FileStream stream,
         long fileLength,
         ulong end,
-        ulong first
+        ulong first,
+        long floor = 0
     )
     {
-        if (fileLength <= 0 || end < first)
-            return 0;
+        if (fileLength <= floor || end < first)
+            return floor;
 
         var need = (long)(end - first) + 1;
         var buffer = ArrayPool<byte>.Shared.Rent(BlockBytes);
@@ -158,8 +162,8 @@ internal static class JsonlReverseScan
 
             // The bytes after the last newline are the torn tail: not an event, not counted.
             var lastNewline = LastNewlineBefore(fileLength);
-            if (lastNewline < 0)
-                return 0;
+            if (lastNewline < floor)
+                return floor;
 
             var lineEnd = lastNewline + 1; // exclusive end of the last COMPLETE line
             var counted = 0L;
@@ -171,6 +175,11 @@ internal static class JsonlReverseScan
                 var lineStart = prev + 1;
                 var contentEnd = lineEnd - 1; // excludes the terminator
 
+                // A line that starts before the floor IS the header (or lies before the slice): the
+                // hot slice holds fewer events than asked, and the answer is the slice's first byte.
+                if (lineStart < floor)
+                    return floor;
+
                 if (!IsBlank(stream, lineStart, contentEnd))
                 {
                     counted++;
@@ -178,8 +187,8 @@ internal static class JsonlReverseScan
                         return lineStart;
                 }
 
-                if (lineStart == 0)
-                    return 0; // fewer events than asked: the stream starts here anyway
+                if (lineStart <= floor)
+                    return floor; // fewer events than asked: the hot slice starts here anyway
 
                 lineEnd = prev + 1; // the previous line ends just after its own newline
             }

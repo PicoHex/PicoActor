@@ -59,12 +59,21 @@ public sealed record ActorSnapshot(ulong Version, byte[] Payload)
 
 /// <summary>
 /// Optional companion contract for <see cref="IEventStore"/>: snapshot persistence, used as
-/// a recovery ACCELERATOR only.
+/// a recovery ACCELERATOR only on a store that does NOT declare <see cref="ICompactedEventStore"/>.
 /// <para>
-/// The event stream stays complete and authoritative — a snapshot never replaces, truncates
-/// or deletes events. Losing every snapshot costs speed (a full replay), never correctness:
-/// the framework falls back to replaying the whole stream whenever a snapshot is missing,
+/// On an uncompacted store the event stream stays complete and authoritative — a snapshot never
+/// replaces, truncates or deletes events. Losing every snapshot costs speed (a full replay), never
+/// correctness: the framework falls back to replaying the whole stream whenever a snapshot is missing,
 /// unreadable, or cannot be applied.
+/// </para>
+/// <para>
+/// ON A STORE THAT DECLARES <see cref="ICompactedEventStore"/> the snapshot is PART OF THE PERSISTED
+/// TRUTH: a cut requires a durable decodable snapshot at the version being cut
+/// (<see cref="ICompactedEventStore.TryCompactAsync"/>) and never rewrites or deletes the snapshot;
+/// the snapshot plus the retained segments and the hot slice describe the stream. Losing the snapshot
+/// then degrades to the escape door (<see cref="ICompactedEventStore.LoadFullHistoryAsync"/>); if
+/// retention already deleted the prefix needed to reach version 1 the rebuild fails loudly instead of
+/// returning a partial aggregate. The rule "at most one snapshot per actor, written over" still holds.
 /// </para>
 /// <para>
 /// A store that does not implement this interface simply disables snapshotting, and an

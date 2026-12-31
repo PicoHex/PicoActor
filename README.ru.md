@@ -200,10 +200,12 @@ OnMessageAsync → RaiseEvent (только запись, без изменен�
 Для длинных потоков повторное воспроизведение всех событий при каждой пересборке состояния — это и есть
 стоимость восстановления.
 Снимок (snapshot) — это непрозрачная полезная нагрузка, которую актор сохраняет каждые N персистентных событий, так что
-пересборка загружает его и воспроизводит только хвост. Снимки — **только** ускорение:
-поток событий никогда не усекается, на один агрегат хранится не более одного
-снимка, а отсутствующий, повреждённый или выходящий за диапазон снимок приводит к
-полному воспроизведению.
+пересборка загружает его и воспроизводит только хвост. Сам снимок ничего не усекает:
+на один агрегат хранится не более одного снимка, а отсутствующий, повреждённый или выходящий за диапазон
+снимок приводит к полному воспроизведению. Только в хранилище, объявляющем дополнительную возможность
+`ICompactedEventStore`, приложение может вызвать `TryCompactAsync` и заархивировать покрытый
+снимком префикс в неизменяемые сегменты (см. «Компакция потоков» ниже);
+без этой возможности поток событий никогда не усекается.
 
 ```csharp
 public sealed class Counter : EventSourcedActor
@@ -295,7 +297,7 @@ while (await cursor.MoveNextAsync())
 `PicoActor.EventStore.Jsonl` хранит один файл JSONL только-дописывания на агрегат
 (`<root>/<aggregateId>.jsonl`, один JSON-объект в строке), а снимки — как атомарные sidecar-файлы
 в соседнем каталоге `<root>-snapshots`. Он реализует `IEventStore`, `IEventLogReader`,
-`IEventStoreSnapshot` и `IEventStoreEnumerator`, безопасен для AOT (генерация исходников
+`IEventStoreSnapshot`, `IEventStoreEnumerator`, `IArchivedStreamStore` и `ICompactedEventStore`, безопасен для AOT (генерация исходников
 PicoJetson) и работает **в одном процессе**: два экземпляра хранилища над одним каталогом не
 разделяют шлюзы, поэтому параллельные писатели падают явно, а не рвут поток.
 
@@ -347,11 +349,18 @@ var system = new ActorSystem(new ActorSystemOptions { EventStore = store });
   запись стоит одного повторного прохода при следующем append этого агрегата, но никогда —
   корректности. `Logger` не зависит от `ILoggerFactory` контейнера: передайте тот же logger
   явно, чтобы видеть предупреждения хранилища в своём логе.
-- Вне этого релиза: многопроцессные писатели, хранение/удаление/компакция (архивирование потока — опциональная возможность, см. «Архивированные потоки»), чужие
+- Вне этого релиза: многопроцессные писатели (архивирование и компакция — опциональные возможности, хранение/удаление — политика приложения, см. «Архивированные потоки» / «Компакция потоков»), чужие
   (не-событийные) строки, шифрование/сжатие. Событиям фреймворка **не нужен второй кодек**: привязки лишь
   направляют их в сериализаторы, сгенерированные в пакете store (см. «Framework events (event type
   bindings)» ниже).
 
+- **Компакция потоков — опциональна (`ICompactedEventStore`).** `JsonlEventStore` также реализует
+  эту возможность: покрытый снимком префикс вырезается в неизменяемые сегменты
+  `<root>-segments/<actorId>/seg-00000001.jsonl`, перечисленные в атомарном JSON
+  `<root>-segments/<actorId>/manifest.json`, а горячий поток начинается с
+  `#!PASTREAM/1 base=<n> kind=<kind>` и продолжает АБСОЛЮТНУЮ нумерацию. Сегменты никогда не
+  перезаписываются; retention (`TryDeleteSegmentAsync`) удаляет только самый старый сегмент целиком.
+  Релизы до 2026.19.0 не могут читать сжатый поток (громкий сбой). См. «Компакция потоков».
 #### Stream naming (`FileNameFormat`)
 
 `JsonlEventStoreOptions.FileNameFormat` выбирает, **как называется файл** потока; формат строк
@@ -552,7 +561,7 @@ var terminal = system.IsTerminalEvent<SessionActor>(tail!.Events[^1]);
 Хранилище **может** объявить дополнительную возможность архивирования — она обнаруживается как
 любой другой опциональный порт (`store is IArchivedStreamStore`); сам `IEventStore` не меняется,
 и `InMemoryEventStore` её не объявляет. Архивирование перемещает завершённый поток (и его
-сайдкар-снимок) в холодный корень; это не хранение, не удаление и не компакция.
+сайдкар-снимок) в холодный корень; это не хранение и не удаление — компакция является отдельной возможностью `ICompactedEventStore`.
 
 ```csharp
 // шлюз фреймворка: архивировать можно только ТЕРМИНАЛЬНЫЙ поток
@@ -587,6 +596,75 @@ await archivedStore.ListArchivedAsync(nameof(SessionStarted)); // фильтр �
   (и раскладка `FileNameFormat`) сохраняется, а восстановление возвращает его так же.
 
 
+### Компакция потоков (ICompactedEventStore)
+
+Хранилище **может** объявить опциональную возможность компакции — она обнаруживается как любой
+другой опциональный порт (`store is ICompactedEventStore`); `IEventStore` и `IActorSystem` не
+меняются, `InMemoryEventStore` её не объявляет. Объявившее её хранилище должно также реализовать
+`IEventStoreSnapshot`: персистентный снимок на `atVersion` — предпосылка среза, и срез никогда не
+перезаписывает и не удаляет снимок. Компакция — **только механизм**: когда резать, какие потоки
+можно сжимать (обычно index-потоки без нижестоящих потребителей проекций) и политика retention —
+решение приложения.
+
+```csharp
+var store = new JsonlEventStore<CounterEvent>(root);   // implements ICompactedEventStore + IEventStoreSnapshot
+if (store is ICompactedEventStore compacted)
+{
+    var snapshot = await store.LoadSnapshotAsync(id);   // the version to cut AT
+    if (snapshot is not null)
+    {
+        var outcome = await compacted.TryCompactAsync(id, snapshot.Version);
+        // CompactOutcome: Compacted | AlreadyCompacted | NotFound | NoSnapshot |
+        //                 SnapshotMismatch | VersionOutOfRange
+    }
+
+    var slice = await compacted.LoadSliceAsync(id);          // (BaseVersion, hot events, EndVersion)
+    var full = await compacted.LoadFullHistoryAsync(id);     // versions 1..End across segments + hot slice
+    var segments = await compacted.ListSegmentsAsync(id);    // retained StreamSegment list
+    var archived = await compacted.ReadSegmentAsync(id, 1);  // one immutable segment's events
+    await compacted.TryDeleteSegmentAsync(id, 1);            // retention: oldest segment only
+}
+```
+
+| элемент | смысл |
+|---|---|
+| `GetBaseVersionAsync(id)` | `BaseVersion` горячего потока (0 = не сжимался / старый формат / отсутствует) |
+| `LoadSliceAsync(id)` | одно согласованное наблюдение `(BaseVersion, EndVersion, Events)` горячего среза |
+| `LoadFullHistoryAsync(id)` | запасной выход: версии 1..End из сохранённых сегментов + горячего среза; разрыв retention бросает `InvalidOperationException` |
+| `TryCompactAsync(id, atVersion)` | вырезает `(BaseVersion, atVersion]` в новый неизменяемый сегмент и двигает base |
+| `ListSegmentsAsync(id)` / `ReadSegmentAsync(id, ordinal)` | список сохранённых `StreamSegment` / проверенные события одного сегмента |
+| `TryDeleteSegmentAsync(id, ordinal)` | retention: удалить ОДИН сегмент целиком, только самый старый |
+
+- **Абсолютные версии + BaseVersion.** После среза горячий поток хранит версии `BaseVersion+1..End`.
+  `GetVersionAsync`, `IEventCursor.End`/`CurrentVersion`, `EventLogTail.End`/`EventLogRange.End` и
+  `AppendAsync` говорят АБСОЛЮТНЫМИ версиями. `LoadAsync`, `IEventLogReader`, `IEventLogTailReader` и
+  читатель offset обслуживают ТОЛЬКО горячий срез: `fromVersion` на/ниже base пропускает архивный
+  префикс, а tail/range внутри архива отвечает пустым списком (не ошибкой). Между сегментами читают
+  через `LoadFullHistoryAsync` или `ReadSegmentAsync`.
+- **Сегменты неизменяемы и непрерывны.** Один срез = один сегмент, покрывающий
+  `(FromVersion, ToVersion]` (нижняя граница исключена, верхняя включена); соседние сохранённые
+  сегменты удовлетворяют `S[n].ToVersion == S[n+1].FromVersion`, и сегмент содержит ровно
+  `ToVersion - FromVersion` событий как сырые байты старого горячего потока (без перекодирования).
+  Retention удаляет только САМЫЙ СТАРЫЙ сегмент целиком; манифест обновляется атомарно ДО удаления файла.
+- **Порядок, устойчивый к сбоям.** снимок durable → сегмент temp+fsync+rename → манифест
+  temp+fsync+rename → горячий поток temp+fsync+rename. Сбой оставляет либо невидимый осиротевший
+  сегмент (его примет следующий срез той же версии при совпадении header), либо манифест, опережающий
+  горячий header (чтение доверяет header; следующий срез самовосстанавливает горячий поток). Ничего не
+  теряется и не перенумеровывается.
+- **Снимок — часть истины; запасной выход никогда не молчит.** Снимок остаётся читаемым, и срез его
+  не трогает. Отсутствующий, отвергнутый или более старый, чем base, снимок откатывается на
+  `LoadFullHistoryAsync` (сохранённые сегменты + горячий срез); если retention удалил префикс до
+  версии 1, `GetAsync` бросает `InvalidOperationException` — никогда `null` и никогда частичное
+  состояние. Храните снимок, покрывающий любой удаляемый префикс.
+- **Раскладка JSONL и совместимость.** `JsonlEventStore` реализует `ICompactedEventStore`; корень
+  сегментов по умолчанию `<root>-segments` (переопределяется
+  `JsonlEventStoreOptions.SegmentRoot`; НИКОГДА внутри `ArchiveRoot`) с
+  `<actorId>/manifest.json` и `<actorId>/seg-00000001.jsonl`. Первый срез добавляет заголовок
+  `#!PASTREAM/1 base=<n> kind=<kind>` в начало горячего потока (пишется атомарно с усечением), поэтому
+  старые потоки остаются побайтно идентичными с base 0. **Релизы до 2026.19.0 не могут читать сжатый
+  поток** (громкий сбой); обновитесь до компакции или откатывайтесь только после восстановления
+  несжатой копии. Архивирование сжатого потока перемещает только горячий поток и снимок; каталог
+  сегментов остаётся на месте.
 ### SagaActor (Координатор с конечным временем жизни)
 
 `SagaActor extends EventSourcedActor` — для межагрегатных операций с конечным жизненным циклом. В отличие от обычного EventSourcedActor, чей почтовый ящик работает вечно, SagaActor **автоматически останавливается** после того, как фреймворк персистит его терминальное событие.

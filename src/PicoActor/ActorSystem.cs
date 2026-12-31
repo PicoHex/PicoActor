@@ -315,6 +315,34 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
                 return await RebuildFromReaderAsync<T>(reader, id, rebuildFactory)
                     .ConfigureAwait(false);
 
+            // A COMPACTED store that is not a cursor reader is rebuilt from ONE consistent slice
+            // observation (BaseVersion, hot events, EndVersion): the snapshot restore is guarded
+            // against the ABSOLUTE EndVersion, the tail window starts at (snapshot.Version - Base),
+            // and a snapshot older than the base escapes to the full logical history.
+            if (_eventStore is ICompactedEventStore compactedStore)
+            {
+                var slice = await compactedStore.LoadSliceAsync(id).ConfigureAwait(false);
+                if (slice is null || (slice.EndVersion == 0 && slice.Events.Count == 0))
+                    return default;
+
+                var compactedActor = (ActorBase)(IActor)rebuildFactory();
+                WireActor(compactedActor, id);
+                bool compactedCoversStream;
+                try
+                {
+                    compactedCoversStream = await RestoreOrReplaySliceAsync(compactedActor, slice)
+                        .ConfigureAwait(false);
+                }
+                catch
+                {
+                    await DiscardDuplicateAsync(compactedActor);
+                    throw;
+                }
+
+                return await FinishRebuildAsync<T>(compactedActor, id, compactedCoversStream)
+                    .ConfigureAwait(false);
+            }
+
             var events = await _eventStore.LoadAsync(id).ConfigureAwait(false);
             if (events.Count == 0)
                 return default;
@@ -623,6 +651,27 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
                     )
                 );
             }
+            else if (_eventStore is ICompactedEventStore compacted)
+            {
+                // On a compaction store a missing/rejected/older-than-base snapshot is the escape
+                // door: the FULL logical history (retained segments + hot slice). A retention gap
+                // throws InvalidOperationException out of LoadFullHistoryAsync — never a partial state.
+                var full = await compacted.LoadFullHistoryAsync(id).ConfigureAwait(false);
+                if (full is null || full.Events.Count == 0)
+                {
+                    await DiscardDuplicateAsync(actor).ConfigureAwait(false);
+                    return default;
+                }
+
+                RequireFullHistoryInvariant(id, full);
+                es.ReplayEvents(full.Events);
+                TryLog(l =>
+                    l.Warning(
+                        $"Actor {typeof(T).Name} {id}: snapshot ignored, replaying the full history "
+                            + $"({failure?.Message ?? "actor cannot restore a snapshot"})"
+                    )
+                );
+            }
             else
             {
                 // Snapshot rejected (schema, format, throw) or the aggregate cannot restore one:
@@ -673,9 +722,39 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
     )
         where T : IActor
     {
-        var all = await DrainAllAsync(reader, id).ConfigureAwait(false);
-        if (all.Count == 0)
-            return default;
+        IReadOnlyList<IEvent> all;
+        if (_eventStore is ICompactedEventStore compacted)
+        {
+            // The escape door on a compaction store is the full logical history in ONE consistent
+            // observation. A retention gap throws InvalidOperationException (logged, then propagated:
+            // the caller must see the failure, never a missing/partial aggregate).
+            EventStreamSlice? slice;
+            try
+            {
+                slice = await compacted.LoadFullHistoryAsync(id).ConfigureAwait(false);
+            }
+            catch (InvalidOperationException ex)
+            {
+                TryLog(l =>
+                    l.Warning(
+                        $"Actor {typeof(T).Name} {id}: full-history replay failed ({ex.Message})"
+                    )
+                );
+                throw;
+            }
+
+            if (slice is null || slice.Events.Count == 0)
+                return default;
+
+            RequireFullHistoryInvariant(id, slice);
+            all = slice.Events;
+        }
+        else
+        {
+            all = await DrainAllAsync(reader, id).ConfigureAwait(false);
+            if (all.Count == 0)
+                return default;
+        }
 
         var actor = (ActorBase)(IActor)rebuildFactory();
         WireActor(actor, id);
@@ -848,6 +927,151 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
 
         // The caller's question: did the snapshot cover the WHOLE stream (nothing left to replay)?
         return tail.Count == 0;
+    }
+
+    /// <summary>
+    /// Rebuild state for a fresh instance from a consistent <see cref="EventStreamSlice"/> (the
+    /// non-reader path of a store that declares <see cref="ICompactedEventStore"/>).
+    /// <para>
+    /// The snapshot is trusted only when it is at or ABOVE the slice's BaseVersion and not past the
+    /// absolute EndVersion; the tail window then starts at <c>snapshot.Version - BaseVersion</c> in the
+    /// slice's own index space (events are versions <c>Base+1..End</c>). Anything else — no snapshot,
+    /// a snapshot older than the base, a rejected restore, an aggregate that cannot restore snapshots —
+    /// falls back to the FULL logical history through <see cref="ICompactedEventStore.LoadFullHistoryAsync"/>
+    /// when the base is above zero, because replaying the hot slice alone would silently drop the
+    /// archived prefix. On an uncompacted slice (<c>BaseVersion == 0</c>) the hot slice IS the stream.
+    /// </para>
+    /// <para>
+    /// A history gap (retention removed the prefix and there is no snapshot) throws
+    /// <see cref="InvalidOperationException"/> out of the escape — never a partial aggregate.
+    /// </para>
+    /// </summary>
+    private async ValueTask<bool> RestoreOrReplaySliceAsync(ActorBase actor, EventStreamSlice slice)
+    {
+        var es = (IEventSourcedActor)actor;
+
+        if (
+            _eventStore is not IEventStoreSnapshot snapshotStore
+            || actor is not ISnapshotableActor snapshotable
+        )
+        {
+            if (slice.BaseVersion == 0)
+            {
+                es.ReplayEvents(slice.Events);
+                return false;
+            }
+
+            await ReplayFullHistoryOnAsync(actor, es).ConfigureAwait(false);
+            return false;
+        }
+
+        ActorSnapshot? snapshot;
+        try
+        {
+            snapshot = await snapshotStore.LoadSnapshotAsync(actor.Id).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            TryLog(l =>
+                l.Warning(
+                    $"Actor {actor.GetType().Name} {actor.Id}: snapshot ignored, replaying the "
+                        + $"full stream ({ex.Message})"
+                )
+            );
+            if (slice.BaseVersion == 0)
+            {
+                es.ReplayEvents(slice.Events);
+                return false;
+            }
+
+            await ReplayFullHistoryOnAsync(actor, es).ConfigureAwait(false);
+            return false;
+        }
+
+        // A snapshot BELOW the base describes an archived prefix only: it cannot restore this slice,
+        // and the missing prefix must come from the archive (escape), never from a hot-only replay.
+        Exception? failure = null;
+        if (
+            snapshot is null
+            || snapshot.Version < slice.BaseVersion
+            || !TryApplySnapshot(snapshotable, snapshot, slice.EndVersion, out failure)
+        )
+        {
+            if (failure is not null)
+                TryLog(l =>
+                    l.Warning(
+                        $"Actor {actor.GetType().Name} {actor.Id}: snapshot ignored, replaying the "
+                            + $"full stream ({failure.Message})"
+                    )
+                );
+            else if (snapshot is not null && snapshot.Version < slice.BaseVersion)
+                TryLog(l =>
+                    l.Warning(
+                        $"Actor {actor.GetType().Name} {actor.Id}: snapshot v{snapshot.Version} is "
+                            + $"older than the stream base v{slice.BaseVersion}; replaying the full history"
+                    )
+                );
+
+            if (slice.BaseVersion == 0)
+            {
+                es.ReplayEvents(slice.Events);
+                return false;
+            }
+
+            await ReplayFullHistoryOnAsync(actor, es).ConfigureAwait(false);
+            return false;
+        }
+
+        var baseVersion = snapshot!.Version;
+        var tail = new EventTailView(slice.Events, (int)(baseVersion - slice.BaseVersion));
+        snapshotable.ReplayEventsFrom(baseVersion, tail);
+        TryLog(l =>
+            l.Info(
+                $"Actor {actor.GetType().Name} {actor.Id} restored from snapshot v{baseVersion}, "
+                    + $"replayed {tail.Count} of {slice.Events.Count} events"
+            )
+        );
+        return tail.Count == 0;
+    }
+
+    /// <summary>
+    /// Replay the full logical history on an existing instance (the non-reader escape door). The
+    /// store must declare <see cref="ICompactedEventStore"/>; a gap or a vanished stream is an
+    /// <see cref="InvalidOperationException"/>, never a silently truncated state.
+    /// </summary>
+    private async ValueTask ReplayFullHistoryOnAsync(ActorBase actor, IEventSourcedActor es)
+    {
+        if (_eventStore is not ICompactedEventStore compacted)
+            throw new InvalidOperationException(
+                $"Actor {actor.GetType().Name} {actor.Id}: the store declares no full-history "
+                    + "capability to escape to."
+            );
+
+        var slice = await compacted.LoadFullHistoryAsync(actor.Id).ConfigureAwait(false);
+        if (slice is null || slice.Events.Count == 0)
+            throw new InvalidOperationException(
+                $"Actor {actor.GetType().Name} {actor.Id}: the stream vanished while escaping to the "
+                    + "full history."
+            );
+
+        RequireFullHistoryInvariant(actor.Id, slice);
+        es.ReplayEvents(slice.Events);
+    }
+
+    /// <summary>
+    /// The one invariant a full-history slice must satisfy before it is replayed: versions start at 1
+    /// (<c>BaseVersion == 0</c>) and the end version equals the event count. A store that breaks it is
+    /// refused loudly instead of building a version-shifted aggregate.
+    /// </summary>
+    private static void RequireFullHistoryInvariant(Guid id, EventStreamSlice slice)
+    {
+        if (slice.BaseVersion != 0 || slice.EndVersion != (ulong)slice.Events.Count)
+            throw new InvalidOperationException(
+                $"Full-history slice for aggregate {id:D} is inconsistent: BaseVersion="
+                    + $"{slice.BaseVersion}, EndVersion={slice.EndVersion}, "
+                    + $"Events.Count={slice.Events.Count}. A full history must start at version 1 and "
+                    + "its EndVersion must equal its event count."
+            );
     }
 
     /// <summary>

@@ -225,7 +225,10 @@ public abstract class EventSourcedActor : Actor, IEventSourcedActor, ISnapshotab
     /// an existing field whose meaning changed). Changing it invalidates older snapshots ONCE:
     /// the next rebuild replays the whole stream, and normal speed returns after the aggregate
     /// has flushed another <c>SnapshotEveryNEvents</c> events, which overwrites the stale
-    /// payload. Nothing is deleted and nothing is lost — history is never truncated.
+    /// payload. Nothing is deleted and nothing is lost — history is never truncated BY A SNAPSHOT
+    /// (an application that opts into <see cref="ICompactedEventStore"/> and calls its
+    /// <c>TryCompactAsync</c> archives the snapshot-covered prefix into immutable segments; the
+    /// snapshot itself still truncates nothing).
     /// </para>
     /// <para>
     /// Only <see langword="null"/> disables the envelope. <c>""</c> is a REAL tag: it is written
@@ -291,7 +294,7 @@ public abstract class EventSourcedActor : Actor, IEventSourcedActor, ISnapshotab
     /// <para>
     /// Called only after a successful flush that reached the configured threshold, so the
     /// state it reads is the state the stream describes at <see cref="Version"/>. Snapshotting
-    /// is an ACCELERATOR: the event stream is never truncated, so returning null, changing the
+    /// is an ACCELERATOR: the event stream is never truncated by a snapshot, so returning null, changing the
     /// payload shape, or failing here only costs speed. Throwing is reported through
     /// <see cref="OnSnapshotFailed"/> and never fails the flushed command.
     /// </para>

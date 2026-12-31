@@ -10,6 +10,8 @@ global using System.Buffers;
 global using System.Buffers.Binary;
 global using System.Collections.Concurrent;
 global using System.Collections.Frozen;
+// Uri.EscapeDataString / InvariantCulture decimal spelling of the persisted stream header and manifest.
+global using System.Globalization;
 global using System.Runtime.ExceptionServices;
 // CollectionsMarshal.AsSpan is how the line scanner hands back the accumulator it already filled
 // WITHOUT the per-line ToArray copy — the view is over the list's own array, not a snapshot of it.

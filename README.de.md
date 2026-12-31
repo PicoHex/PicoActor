@@ -199,10 +199,11 @@ Nachricht wird normal verarbeitet.
 
 Bei langen Streams sind das erneute Abspielen aller Ereignisse bei jedem Neuaufbau die Wiederherstellungskosten.
 Ein Snapshot ist eine undurchsichtige Nutzlast, die der Actor alle N persistierten Ereignisse speichert, sodass ein
-Neuaufbau ihn wiederherstellt und nur den Rest abspielt. Snapshots sind **ausschließlich** Beschleunigung:
-Der Ereignisstrom wird nie abgeschnitten, pro
+Neuaufbau ihn wiederherstellt und nur den Rest abspielt. Ein Snapshot selbst kürzt nichts: pro
 Aggregat wird höchstens ein Snapshot gehalten, und ein fehlender, beschädigter oder außerhalb des Bereichs liegender Snapshot fällt auf
-ein vollständiges Replay zurück.
+ein vollständiges Replay zurück. Nur bei einem Store, der die optionale Fähigkeit `ICompactedEventStore`
+deklariert, kann die Anwendung mit `TryCompactAsync` das vom Snapshot abgedeckte Präfix in unveränderliche
+Segmente archivieren (siehe «Stream-Kompaktierung» unten); ohne diese Fähigkeit wird der Ereignisstrom nie abgeschnitten.
 
 ```csharp
 public sealed class Counter : EventSourcedActor
@@ -294,7 +295,7 @@ beschrieben).
 `PicoActor.EventStore.Jsonl` hält eine reine Append-JSONL-Datei pro Aggregat
 (`<root>/<aggregateId>.jsonl`, ein JSON-Objekt pro Zeile), Snapshots als atomare Sidecars im
 benachbarten Verzeichnis `<root>-snapshots`. Er implementiert `IEventStore`, `IEventLogReader`,
-`IEventStoreSnapshot` und `IEventStoreEnumerator`, ist AOT-sicher (PicoJetson-Quellgenerierung)
+`IEventStoreSnapshot`, `IEventStoreEnumerator`, `IArchivedStreamStore` und `ICompactedEventStore`, ist AOT-sicher (PicoJetson-Quellgenerierung)
 und **einprozessig**: zwei Speicher-Instanzen über einem Verzeichnis teilen keine Gates, daher
 scheitern gleichzeitige Schreiber laut, statt einen Stream zu zerreißen.
 
@@ -348,11 +349,18 @@ var system = new ActorSystem(new ActorSystemOptions { EventStore = store });
   Eintrag kostet einen erneuten Scan beim nächsten Append dieses Aggregats, nie Korrektheit.
   `Logger` ist unabhängig von der DI-`ILoggerFactory`: übergeben Sie denselben Logger explizit,
   um die Warnungen des Speichers in Ihrem Log zu sehen.
-- Nicht in dieser Version: Mehrprozess-Schreiber, Aufbewahrung/Löschen/Kompaktierung (das Archivieren eines Streams ist eine optionale Fähigkeit — siehe «Archivierte Streams»), fremde
+- Nicht in dieser Version: Mehrprozess-Schreiber, fremde (Archivieren und Stream-Kompaktierung sind optionale Fähigkeiten, Aufbewahrung/Löschen ist Anwendungspolitik — siehe «Archivierte Streams» / «Stream-Kompaktierung»),
   (Nicht-Ereignis-)Zeilen, Verschlüsselung/Kompression. Framework-Ereignisse brauchen **keinen zweiten
   Codec**: Bindungen routen sie an Serializer, die im Store-Paket generiert werden (siehe unten
   «Framework events (event type bindings)»).
 
+- **Stream-Kompaktierung ist optional (`ICompactedEventStore`).** `JsonlEventStore` implementiert auch
+  diese Fähigkeit: ein snapshot-abgedecktes Präfix wird in unveränderliche Segmente
+  `<root>-segments/<actorId>/seg-00000001.jsonl` geschnitten, die das atomare JSON
+  `<root>-segments/<actorId>/manifest.json` auflistet; der heiße Stream beginnt mit der Kopfzeile
+  `#!PASTREAM/1 base=<n> kind=<kind>` und zählt ABSOLUTE Versionen weiter. Segmente werden nie
+  umgeschrieben; Retention (`TryDeleteSegmentAsync`) löscht nur das älteste ganze Segment. Releases vor
+  2026.19.0 können einen kompaktierten Stream nicht lesen (laute Fehlermeldung). Siehe «Stream-Kompaktierung».
 #### Stream naming (`FileNameFormat`)
 
 `JsonlEventStoreOptions.FileNameFormat` legt fest, wie eine Stream-**Datei benannt** wird; das
@@ -558,7 +566,7 @@ die `GetAsync` nutzt); das Prädikat ist rein, die Antwort ist live und im Repla
 Ein Store **kann** die optionale Archiv-Fähigkeit deklarieren — entdeckt wie jeder andere
 optionale Port (`store is IArchivedStreamStore`); `IEventStore` selbst bleibt unverändert, und
 `InMemoryEventStore` deklariert sie nicht. Archivieren verschiebt einen fertigen Stream (samt
-Snapshot-Sidecar) in ein Kalt-Root; es ist keine Aufbewahrung, kein Löschen und keine Kompaktierung.
+Snapshot-Sidecar) in ein Kalt-Root; es ist keine Aufbewahrung und kein Löschen — Kompaktierung ist die separate `ICompactedEventStore`-Fähigkeit.
 
 ```csharp
 // das Framework-Gate: nur ein TERMINALER Stream darf archiviert werden
@@ -593,6 +601,76 @@ await archivedStore.ListArchivedAsync(nameof(SessionStarted)); // nach Erst-Erei
   (und das `FileNameFormat`-Layout) bleibt erhalten, und Restore verschiebt ihn genauso zurück.
 
 
+### Stream-Kompaktierung (ICompactedEventStore)
+
+Ein Store **kann** die optionale Kompaktierungs-Fähigkeit deklarieren — entdeckt wie jeder andere
+optionale Port (`store is ICompactedEventStore`); `IEventStore` und `IActorSystem` bleiben unverändert,
+`InMemoryEventStore` deklariert sie nicht. Ein Store, der sie deklariert, muss auch
+`IEventStoreSnapshot` implementieren: ein persistenter Snapshot unter `atVersion` ist die
+Voraussetzung für einen Schnitt, und der Schnitt schreibt oder löscht den Snapshot nie. Kompaktierung
+ist **nur der Mechanismus**: wann geschnitten wird, welche Streams kompaktiert werden dürfen (typisch
+Index-Streams ohne nachgelagerte Projektionskonsumenten) und die Retention-Politik sind
+Anwendungspolitik.
+
+```csharp
+var store = new JsonlEventStore<CounterEvent>(root);   // implements ICompactedEventStore + IEventStoreSnapshot
+if (store is ICompactedEventStore compacted)
+{
+    var snapshot = await store.LoadSnapshotAsync(id);   // the version to cut AT
+    if (snapshot is not null)
+    {
+        var outcome = await compacted.TryCompactAsync(id, snapshot.Version);
+        // CompactOutcome: Compacted | AlreadyCompacted | NotFound | NoSnapshot |
+        //                 SnapshotMismatch | VersionOutOfRange
+    }
+
+    var slice = await compacted.LoadSliceAsync(id);          // (BaseVersion, hot events, EndVersion)
+    var full = await compacted.LoadFullHistoryAsync(id);     // versions 1..End across segments + hot slice
+    var segments = await compacted.ListSegmentsAsync(id);    // retained StreamSegment list
+    var archived = await compacted.ReadSegmentAsync(id, 1);  // one immutable segment's events
+    await compacted.TryDeleteSegmentAsync(id, 1);            // retention: oldest segment only
+}
+```
+
+| Member | Bedeutung |
+|---|---|
+| `GetBaseVersionAsync(id)` | `BaseVersion` des heißen Streams (0 = nie kompaktiert / Altformat / abwesend) |
+| `LoadSliceAsync(id)` | eine konsistente `(BaseVersion, EndVersion, Events)` des heißen Slices |
+| `LoadFullHistoryAsync(id)` | Ausgangstür: Versionen 1..End aus behaltenen Segmenten + heißem Slice; eine Retention-Lücke wirft `InvalidOperationException` |
+| `TryCompactAsync(id, atVersion)` | `(BaseVersion, atVersion]` in ein neues unveränderliches Segment schneiden und die Basis vorrücken |
+| `ListSegmentsAsync(id)` / `ReadSegmentAsync(id, ordinal)` | Liste der behaltenen `StreamSegment`e / verifizierte Ereignisse eines Segments |
+| `TryDeleteSegmentAsync(id, ordinal)` | Retention: EIN ganzes Segment löschen, nur das älteste |
+
+- **Absolute Versionen + BaseVersion.** Nach einem Schnitt hält der heiße Stream `BaseVersion+1..End`.
+  `GetVersionAsync`, `IEventCursor.End`/`CurrentVersion`, `EventLogTail.End`/`EventLogRange.End` und
+  `AppendAsync` sprechen ABSOLUTE Versionen. `LoadAsync`, `IEventLogReader`, `IEventLogTailReader` und der
+  Offset-Reader bedienen NUR den heißen Slice: ein `fromVersion` auf/unter der Basis überspringt das
+  archivierte Präfix, und eine Tail-/Range-Anfrage im Archiv antwortet leer (kein Fehler). Segmentübergreifend
+  liest `LoadFullHistoryAsync` oder `ReadSegmentAsync`.
+- **Segmente sind unveränderlich und zusammenhängend.** Ein Schnitt = ein Segment über
+  `(FromVersion, ToVersion]` (unten offen, oben geschlossen); benachbarte behaltene Segmente erfüllen
+  `S[n].ToVersion == S[n+1].FromVersion`, und ein Segment hält genau `ToVersion - FromVersion` Ereignisse
+  als rohe Bytes des alten heißen Streams (nie neu kodiert). Retention löscht nur das ÄLTESTE ganze Segment;
+  das Manifest wird atomar VOR dem Datei-Löschen aktualisiert.
+- **Crash-sichere Reihenfolge.** Snapshot durable → Segment temp+fsync+rename → Manifest temp+fsync+rename →
+  Heißstream temp+fsync+rename. Ein Crash hinterlässt entweder ein unsichtbares verwaistes Segment (vom
+  nächsten Schnitt derselben Version übernommen, wenn der Header passt) oder ein Manifest, das dem heißen
+  Header voraus ist (Leser vertrauen dem Header; der nächste Schnitt heilt den heißstream selbst). Nichts
+  geht verloren, keine Nummer wird verschoben.
+- **Der Snapshot ist Teil der Wahrheit; die Ausgangstür ist nie still.** Der Snapshot bleibt lesbar und ein
+  Schnitt berührt ihn nie. Ein fehlender, abgelehnter oder älterer-als-Basis-Snapshot fällt auf
+  `LoadFullHistoryAsync` (behaltene Segmente + heißer Slice) zurück; hat die Retention das Präfix bis
+  Version 1 gelöscht, wirft `GetAsync` `InvalidOperationException` — nie `null` und nie einen Teilzustand.
+  Behalte einen Snapshot, der jedes gelöschte Präfix abdeckt.
+- **JSONL-Layout und Kompatibilität.** `JsonlEventStore` implementiert `ICompactedEventStore`; sein
+  Segment-Root ist standardmäßig `<root>-segments` (`JsonlEventStoreOptions.SegmentRoot` überschreibt;
+  NIE innerhalb von `ArchiveRoot`) mit `<actorId>/manifest.json` und `<actorId>/seg-00000001.jsonl`.
+  Der erste Schnitt fügt die Kopfzeile `#!PASTREAM/1 base=<n> kind=<kind>` am Anfang des heißen Streams
+  hinzu (atomar mit dem Abschneiden geschrieben), alte Streams bleiben byte-identisch mit Basis 0.
+  **Releases vor 2026.19.0 können einen kompaktierten Stream nicht lesen** (lauter Fehler); vor dem
+  Kompaktieren aktualisieren oder erst nach Wiederherstellung einer unkompaktierten Kopie downgraden.
+  Archivieren eines kompaktierten Streams verschiebt nur Heißstream und Snapshot; das Segmentverzeichnis
+  bleibt an Ort und Stelle.
 ### SagaActor (Koordinator mit endlicher Lebensdauer)
 
 `SagaActor extends EventSourcedActor` — für aggregatübergreifende Operationen mit endlichem Lebenszyklus. Anders als ein gewöhnlicher EventSourcedActor, dessen Mailbox ewig läuft, stoppt ein SagaActor sich **selbsttätig**, nachdem das Framework sein Terminal-Ereignis persistiert hat.

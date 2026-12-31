@@ -46,9 +46,11 @@ public sealed class ActorSystemOptions
     /// persisted events, and recovery restores the snapshot and replays only the events after
     /// it. Default <c>null</c> = off (every actor replays its whole stream).
     /// <para>
-    /// Snapshotting is acceleration ONLY: the event stream is never truncated, a snapshot the
-    /// aggregate cannot restore is refused, and a missing/corrupt/out-of-range snapshot falls back
-    /// to a full replay. A store that does not implement
+    /// Snapshotting is acceleration ONLY for the STREAM: a snapshot itself truncates nothing, a
+    /// snapshot the aggregate cannot restore is refused, and a missing/corrupt/out-of-range snapshot
+    /// falls back to a full replay. (A store that declares <see cref="Abs.ICompactedEventStore"/> and
+    /// is asked to compact is the only thing that archives a snapshot-covered prefix.) A store that
+    /// does not implement
     /// <see cref="Abs.IEventStoreSnapshot"/> disables the feature regardless of this value.
     /// A store keeps AT MOST ONE snapshot per actor (the latest): both store packages do
     /// (<c>PicoActor.EventStore.InMemory</c> and <c>PicoActor.EventStore.Jsonl</c>), and a custom

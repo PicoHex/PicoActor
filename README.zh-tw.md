@@ -195,9 +195,10 @@ Actor **不會被毒化**——下一條訊息正常處理。
 
 對於長事件流，每次重建都重放全部事件，這就是復原成本的來源。
 快照（snapshot）是 Actor 每隔 N 個已持久化事件儲存的一份不透明載荷，
-重建時先還原它，然後只重放尾部事件。快照**僅用於加速**：
-事件流永遠不會被截斷，每個聚合最多保留一份快照，
-快照缺失、損壞或版本超出範圍時會回退到完整重放。
+重建時先還原它，然後只重放尾部事件。快照本身不截斷任何歷史：每個聚合最多保留一份快照，
+快照缺失、損壞或版本超出範圍時會回退到完整重放。只有在宣告了可選能力
+`ICompactedEventStore` 的儲存上，應用才可以呼叫 `TryCompactAsync` 把快照涵蓋的前綴
+歸檔到不可變段（見下文「串流壓縮（ICompactedEventStore）」）；未宣告該能力的儲存中事件串流永不被截斷。
 
 ```csharp
 public sealed class Counter : EventSourcedActor
@@ -279,7 +280,7 @@ while (await cursor.MoveNextAsync())
 `PicoActor.EventStore.Jsonl` 為每個聚合保存一個只追加的 JSONL 檔案
 (`<root>/<aggregateId>.jsonl`,一行一個 JSON 物件),快照作為 sidecar 原子地寫入同級的
 `<root>-snapshots` 目錄。它實作 `IEventStore`、`IEventLogReader`、`IEventStoreSnapshot`
-與 `IEventStoreEnumerator`,AOT 安全(PicoJetson 源生成),並且是**單一程序**的:同一目錄上的
+與 `IEventStoreEnumerator`、`IArchivedStreamStore`、`ICompactedEventStore`,AOT 安全(PicoJetson 源生成),並且是**單一程序**的:同一目錄上的
 兩個 store 實例不共用門閂,並行寫入會直接報錯,而不是撕裂事件流。
 
 ```bash
@@ -323,9 +324,13 @@ var system = new ActorSystem(new ActorSystemOptions { EventStore = store });
 - `MaxAggregateLocks`(預設 `1024`)為每聚合門閂表設上界;被淘汰的條目只會讓該聚合的下一次
   追加多掃一遍,不影響正確性。`Logger` 獨立於 DI 的 `ILoggerFactory`:要看到儲存的告警,
   就把同一個 logger 顯式傳進來。
-- 本次發佈不含:多程序寫入、保留策略/刪除/壓縮、外來(非事件)行、加密/壓縮（串流的歸檔搬運是可選能力，見「歸檔串流」）。框架事件**不需要第二套編解碼器**：
+- 本次發佈不含:多程序寫入、外來(非事件)行、加密/壓縮（串流的歸檔搬運與壓縮截斷都是可選能力，見「歸檔串流」與「串流壓縮（ICompactedEventStore）」）。框架事件**不需要第二套編解碼器**：
   繫結只是把它們路由到 store 套件內產生的序列化器（見下文「Framework events」）。
 
+- **壓縮截斷是可選的（`ICompactedEventStore`）。** `JsonlEventStore` 同樣實作該能力：快照涵蓋的前綴切到不可變段
+  `<root>-segments/<actorId>/seg-00000001.jsonl`，由原子 JSON `<root>-segments/<actorId>/manifest.json` 登錄；熱流首行
+  寫入 `#!PASTREAM/1 base=<n> kind=<kind>`，版本繼續以絕對編號遞增。段永不被改寫；保留（`TryDeleteSegmentAsync`）
+  只能整段刪除最舊段。早於 2026.19.0 的版本讀不了壓縮串流（大聲失敗）。詳見下文「串流壓縮（ICompactedEventStore）」。
 #### Stream naming（串流檔案命名，`FileNameFormat`）
 
 `JsonlEventStoreOptions.FileNameFormat` 決定串流**檔案如何命名**;兩種模式的列格式完全一致，
@@ -488,7 +493,7 @@ var terminal = system.IsTerminalEvent<SessionActor>(tail!.Events[^1]);
 
 儲存**可選**宣告歸檔能力——與其他可選埠一樣用 `store is IArchivedStreamStore` 探測；
 `IEventStore` 本身不變，`InMemoryEventStore` 不宣告它。歸檔只是把已完成的串流（連同快照側車）
-搬到冷根，不是保留策略、刪除或壓縮。
+搬到冷根，不是保留策略或刪除——壓縮截斷是獨立的 `ICompactedEventStore` 能力。
 
 ```csharp
 // 框架門：只有終態串流能被歸檔
@@ -516,6 +521,63 @@ await archivedStore.ListArchivedAsync(nameof(SessionStarted)); // 依首事件�
   佈局）保持不變，restore 時依同佈局搬回。
 
 
+### 串流壓縮（ICompactedEventStore）
+
+儲存**可選**宣告壓縮能力——與其他可選埠一樣用 `store is ICompactedEventStore` 探測；
+`IEventStore` 與 `IActorSystem` 不變，`InMemoryEventStore` 不宣告它。宣告該能力的儲存還必須實作
+`IEventStoreSnapshot`：`atVersion` 的持久快照是切段的前置條件，且切段絕不改寫或刪除快照。
+壓縮只是**機制**：何時切、哪些串流可壓縮（通常是沒有下游投影消費者的 index 型串流）與保留政策
+都由應用決定。
+
+```csharp
+var store = new JsonlEventStore<CounterEvent>(root);   // implements ICompactedEventStore + IEventStoreSnapshot
+if (store is ICompactedEventStore compacted)
+{
+    var snapshot = await store.LoadSnapshotAsync(id);   // the version to cut AT
+    if (snapshot is not null)
+    {
+        var outcome = await compacted.TryCompactAsync(id, snapshot.Version);
+        // CompactOutcome: Compacted | AlreadyCompacted | NotFound | NoSnapshot |
+        //                 SnapshotMismatch | VersionOutOfRange
+    }
+
+    var slice = await compacted.LoadSliceAsync(id);          // (BaseVersion, hot events, EndVersion)
+    var full = await compacted.LoadFullHistoryAsync(id);     // versions 1..End across segments + hot slice
+    var segments = await compacted.ListSegmentsAsync(id);    // retained StreamSegment list
+    var archived = await compacted.ReadSegmentAsync(id, 1);  // one immutable segment's events
+    await compacted.TryDeleteSegmentAsync(id, 1);            // retention: oldest segment only
+}
+```
+
+| 成員 | 含義 |
+|---|---|
+| `GetBaseVersionAsync(id)` | 熱流的 `BaseVersion`（0 = 從未壓縮 / 舊流 / 不存在） |
+| `LoadSliceAsync(id)` | 熱片的一致觀測 `(BaseVersion, EndVersion, Events)` |
+| `LoadFullHistoryAsync(id)` | 逃生門：依版本 1..End 合併保留段 + 熱片；保留造成缺口時拋 `InvalidOperationException` |
+| `TryCompactAsync(id, atVersion)` | 把 `(BaseVersion, atVersion]` 切成新不可變段並推進 base |
+| `ListSegmentsAsync(id)` / `ReadSegmentAsync(id, ordinal)` | 保留段列表 / 單段校驗後的事件 |
+| `TryDeleteSegmentAsync(id, ordinal)` | 保留：只能整段刪除最舊段 |
+
+- **絕對版本 + BaseVersion。** 切段後熱流只持有版本 `BaseVersion+1..End`；`GetVersionAsync`、
+  `IEventCursor.End`/`CurrentVersion`、`EventLogTail.End`/`EventLogRange.End` 與 `AppendAsync` 都是
+  **絕對版本**。`LoadAsync`、`IEventLogReader`、`IEventLogTailReader` 與 offset reader 只看**熱片**：
+  `fromVersion` 等於或低於 base 時略過歸檔前綴；落在歸檔的 tail/range 回傳空（不報錯）。
+  跨段讀走 `LoadFullHistoryAsync` 或 `ReadSegmentAsync`。
+- **段不可變且連續。** 一次切段 = 一個涵蓋 `(FromVersion, ToVersion]`（左開右閉）的段；相鄰保留段滿足
+  `S[n].ToVersion == S[n+1].FromVersion`，段內事件數恰為 `ToVersion - FromVersion`，內容是舊熱流的
+  原始行位元組（不重新編碼）。保留只能整段刪除**最舊**段，且先原子更新 manifest 再刪除檔案。
+- **崩潰安全順序。** 快照 durable → 段 temp+fsync+rename → manifest temp+fsync+rename →
+  熱流 temp+fsync+rename。崩潰只留下不可見的孤兒段（同版本下一次切段 header 相符則 adopt）或
+  manifest 領先熱流 header（讀仍信任 header；下一次切段自癒重寫熱流）。不丟資料、不錯編號。
+- **快照是真相的一部分；逃生門絕不靜默。** 快照保持可讀且切段不碰它。快照缺失/被拒/早於 base 時
+  降級到 `LoadFullHistoryAsync`（保留段 + 熱片）；如果保留已刪掉到達版本 1 所需前綴，`GetAsync`
+  拋 `InvalidOperationException`——絕不回傳 `null` 或缺前綴的錯誤狀態。刪除舊段前請確保快照涵蓋該前綴。
+- **JSONL 佈局與相容性。** `JsonlEventStore` 實作 `ICompactedEventStore`；段根預設為 sibling
+  `<root>-segments`（可用 `JsonlEventStoreOptions.SegmentRoot` 覆寫，**不得放進 `ArchiveRoot`**），
+  內含 `<actorId>/manifest.json` 與 `<actorId>/seg-00000001.jsonl`。第一次切段在熱流首行加入
+  `#!PASTREAM/1 base=<n> kind=<kind>`（與截斷同一個原子 rename），因此舊流位元組完全不變、base 0。
+  **早於 2026.19.0 的版本無法讀取壓縮串流**（大聲失敗）：壓縮前先升級，或僅在還原出未壓縮副本後降級。
+  歸檔已壓縮串流只移動熱流與快照，段目錄留在原地。
 ### SagaActor（有限生命週期協調器）
 
 `SagaActor extends EventSourcedActor`——面向生命週期有限的跨聚合操作。與信箱永久運行的普通 EventSourcedActor 不同，SagaActor 在框架持久化其終態事件後會**自動停止**。

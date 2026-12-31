@@ -82,6 +82,21 @@ public sealed record JsonlEventStoreOptions
     public string? ArchiveRoot { get; init; }
 
     /// <summary>
+    /// The SEGMENT root for <see cref="ICompactedEventStore"/> archive segments. Default
+    /// <see langword="null"/> = <c>&lt;root&gt;-segments</c> (a sibling of the hot root, like the
+    /// snapshot and mark siblings). It is deliberately NOT under <see cref="ArchiveRoot"/>: that root is
+    /// the terminal-stream cold archive whose flat <c>*.jsonl</c> scan backs
+    /// <c>IArchivedStreamStore.ListArchivedAsync</c>, and segment files there would pollute it. The
+    /// resolved root must be distinct from the store, snapshot, archive and mark roots.
+    /// <para>
+    /// A per-actor segment directory holds <c>manifest.json</c> and immutable
+    /// <c>seg-00000001.jsonl</c> files; archiving a compacted stream moves only the hot stream and its
+    /// snapshot, leaving the segment directory in place.
+    /// </para>
+    /// </summary>
+    public string? SegmentRoot { get; init; }
+
+    /// <summary>
     /// The store's logger, independent of any DI <c>ILoggerFactory</c>: a host that wants the store's
     /// warnings in its own log passes the same logger explicitly. Null is silent.
     /// </summary>

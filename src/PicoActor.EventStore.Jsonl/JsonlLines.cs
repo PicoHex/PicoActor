@@ -69,8 +69,13 @@ internal static class JsonlLines
     /// </para>
     /// </summary>
     /// <param name="stream">The stream to walk; only <c>Read</c> is used.</param>
-    /// <param name="fromVersion">1-based version whose first byte the offset must report.</param>
-    internal static LineScan Scan(Stream stream, ulong fromVersion)
+    /// <param name="fromVersion">1-based version whose first byte the offset must report (relative to the
+    /// slice being scanned — a compacted stream passes the hot-relative number and the header length as
+    /// <paramref name="startOffset"/>).</param>
+    /// <param name="startOffset">Absolute byte offset in the file where the slice begins (0 for an
+    /// uncompacted stream, the header length for a compacted one); the stream must already be
+    /// positioned there. Offsets in the answer stay absolute file offsets.</param>
+    internal static LineScan Scan(Stream stream, ulong fromVersion, long startOffset = 0)
     {
         var skip = fromVersion <= 1 ? 0UL : fromVersion - 1;
 
@@ -87,9 +92,10 @@ internal static class JsonlLines
 
         // -1 means "not seen yet": the offset is recorded the first time the count reaches `skip`, and if
         // it never does, the answer is the last line start (past the end / torn tail), set below.
-        var offset = skip == 0 ? 0L : -1L;
-        var lineStart = 0L;
-        var absolute = 0L;
+        var offset = skip == 0 ? startOffset : -1L;
+        var lineStart = startOffset;
+        var absolute = startOffset;
+        var lastEventEnd = startOffset;
 
         try
         {
@@ -129,6 +135,7 @@ internal static class JsonlLines
                     if (lineHasContent)
                     {
                         count++;
+                        lastEventEnd = absolute + end + 1;
                         if (offset < 0 && count == skip)
                             offset = absolute + end + 1;
                     }
@@ -154,6 +161,6 @@ internal static class JsonlLines
         if (offset < 0)
             offset = lineStart;
 
-        return new LineScan(count, offset, tornTail);
+        return new LineScan(count, offset, tornTail, lastEventEnd);
     }
 }

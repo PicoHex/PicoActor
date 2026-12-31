@@ -82,6 +82,13 @@ public interface IActorSystem
     ///   factory applies (there is no type argument to read it from). Only actors the runtime can
     ///   rebuild are ever reclaimed — an event-sourced type registered with a rebuild factory;
     ///   everything else stays in memory for the lifetime of the system.
+    /// - On a store that declares <see cref="ICompactedEventStore"/> the rebuild uses ABSOLUTE
+    ///   versions: a snapshot at or above the stream's BaseVersion restores and replays only the
+    ///   hot tail after it; a snapshot that is missing, rejected or OLDER THAN THE BASE falls back
+    ///   to the full logical history (retained segments plus the hot slice), never to a partial
+    ///   replay. When retention deleted the prefix needed to reach version 1 the rebuild throws
+    ///   <see cref="InvalidOperationException"/> — a history gap is never answered as null or as a
+    ///   wrong state. A store that does not declare the capability keeps today's paths unchanged.
     /// </para>
     /// <para>
     /// Do NOT call this from inside your own initialization (or from initializations that
