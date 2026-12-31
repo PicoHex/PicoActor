@@ -65,6 +65,23 @@ public sealed record JsonlEventStoreOptions
     }
 
     /// <summary>
+    /// The COLD archive root for <see cref="IArchivedStreamStore"/> moves. Default <see langword="null"/> =
+    /// <c>&lt;root&gt;-archive</c>, and the archive's snapshot sidecars live in
+    /// <c>&lt;archiveRoot&gt;-snapshots</c> — the same layout a hot root and its
+    /// <c>&lt;root&gt;-snapshots</c> already use. A stream file keeps its name (and its
+    /// <see cref="FileNameFormat"/> layout) when it is moved, so an archive root written by another
+    /// process is read as-is.
+    /// <para>
+    /// THE EXISTING COLD ROOT IS TAKEN OVER, NOT REWRITTEN. PicoAgent's sidecar archive used
+    /// <c>data/event-store-archive</c> (snapshots in <c>data/event-store-archive-snapshots</c>) beside the
+    /// hot root <c>data/event-store</c> — exactly the default shape here — so pointing this store at the
+    /// same hot root recognises the old cold streams without copying, converting or re-writing a byte.
+    /// Restoring moves the stream and its snapshot back under the hot root by the same layout.
+    /// </para>
+    /// </summary>
+    public string? ArchiveRoot { get; init; }
+
+    /// <summary>
     /// The store's logger, independent of any DI <c>ILoggerFactory</c>: a host that wants the store's
     /// warnings in its own log passes the same logger explicitly. Null is silent.
     /// </summary>

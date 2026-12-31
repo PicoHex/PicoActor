@@ -347,7 +347,7 @@ var system = new ActorSystem(new ActorSystemOptions { EventStore = store });
   запись стоит одного повторного прохода при следующем append этого агрегата, но никогда —
   корректности. `Logger` не зависит от `ILoggerFactory` контейнера: передайте тот же logger
   явно, чтобы видеть предупреждения хранилища в своём логе.
-- Вне этого релиза: многопроцессные писатели, архивирование/хранение/компакция, чужие
+- Вне этого релиза: многопроцессные писатели, хранение/удаление/компакция (архивирование потока — опциональная возможность, см. «Архивированные потоки»), чужие
   (не-событийные) строки, шифрование/сжатие. Событиям фреймворка **не нужен второй кодек**: привязки лишь
   направляют их в сериализаторы, сгенерированные в пакете store (см. «Framework events (event type
   bindings)» ниже).
@@ -533,6 +533,59 @@ protected override bool IsTerminalEvent(IEvent e) => e is SessionOutcome o && o.
 как «этот поток терминален» — без таблицы по типам и без индекса: перечислить id
 (`IEventStoreEnumerator`) + прочитать последнее событие
 (`IEventLogTailReader.ReadTailAsync(id, 1)`).
+
+Чтобы судить это последнее событие, спросите предикат фреймворка — то же правило, что
+использует rebuild, без материализации актора и без I/O потока:
+
+```csharp
+var tail = await tailReader.ReadTailAsync(streamId, 1);
+var terminal = system.IsTerminalEvent<SessionActor>(tail!.Events[^1]);
+// или: system.IsTerminalEvent(typeof(SessionActor), lastEvent)
+```
+
+Он покрывает и статический маркер (`ITerminalEvent`), и условное переопределение актора.
+Тип актора должен быть зарегистрирован с фабрикой восстановления (той же, что использует
+`GetAsync`); предикат чистый, поэтому ответ одинаков вживую и в реплее.
+
+### Архивированные потоки (IArchivedStreamStore)
+
+Хранилище **может** объявить дополнительную возможность архивирования — она обнаруживается как
+любой другой опциональный порт (`store is IArchivedStreamStore`); сам `IEventStore` не меняется,
+и `InMemoryEventStore` её не объявляет. Архивирование перемещает завершённый поток (и его
+сайдкар-снимок) в холодный корень; это не хранение, не удаление и не компакция.
+
+```csharp
+// шлюз фреймворка: архивировать можно только ТЕРМИНАЛЬНЫЙ поток
+var outcome = await system.TryArchiveAsync<SessionActor>(id);
+// ArchiveOutcome: Archived | AlreadyArchived | NotFound | NotTerminal
+// или: system.TryArchiveAsync(typeof(SessionActor), id)
+
+await archivedStore.IsArchivedAsync(id);      // true, если лежит в холодном корне
+await archivedStore.TryRestoreAsync(id);      // холодный -> горячий, false если нет
+await archivedStore.ListArchivedAsync();      // все архивированные id
+await archivedStore.ListArchivedAsync(nameof(SessionStarted)); // фильтр по типу первого события
+```
+
+- **Перемещаются только терминальные потоки.** `IActorSystem.TryArchiveAsync<T>` читает
+  последнее событие (`IEventLogTailReader`) и спрашивает `IsTerminalEvent` (то же правило, что у
+  rebuild: статический `ITerminalEvent` или условное переопределение) — нетерминальный поток
+  отвечает `NotTerminal` и остаётся горячим. Хранилище без возможности или без читателя хвоста
+  бросает `InvalidOperationException`.
+- **Контракт `IEventStore` не меняется.** У архивированного потока нет горячего файла, поэтому
+  `LoadAsync` отвечает пустым — сначала спросите `IsArchivedAsync`, чтобы отличить «архивирован»
+  от «отсутствует». `AppendAsync` для архивированного потока бросает `InvalidOperationException`
+  до восстановления.
+- **`GetAsync` никогда не воскрешает архивированный поток** — отвечает `null`, тот же отказ, что
+  и для уже терминального потока.
+- **Восстановление без потерь:** `TryRestoreAsync` возвращает события, версию и снимок в
+  горячий корень. Горячая и холодная половины одного id никогда не сливаются: и архивирование, и
+  восстановление отказывают с `InvalidOperationException` и не перемещают ни одну из них.
+- **Холодный корень по умолчанию у JSONL-хранилища — `<root>-archive`** (снимки в
+  `<root>-archive-snapshots`; переопределяется `JsonlEventStoreOptions.ArchiveRoot`). Это та же
+  раскладка, которую уже использует сайдкар PicoAgent (`data/event-store-archive`), поэтому
+  существующий холодный корень принимается как есть: ни один файл не переписывается, имя потока
+  (и раскладка `FileNameFormat`) сохраняется, а восстановление возвращает его так же.
+
 
 ### SagaActor (Координатор с конечным временем жизни)
 

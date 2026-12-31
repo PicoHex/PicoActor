@@ -409,4 +409,121 @@ public sealed class TerminalEventTests
         await restarted.StopAllAsync();
         await system.StopAllAsync();
     }
+
+    // ─────────────────────────────────────────────────────────────
+    // I7 — the application-facing predicate (IActorSystem.IsTerminalEvent): same authority as
+    // the rebuild, BOTH declaration forms, no actor materialization / stream I/O.
+    // ─────────────────────────────────────────────────────────────
+
+    [Test, Timeout(20000)]
+    public async Task PublicPredicate_StaticMarker_IsTerminal_OnlyForTheMarkerEvent(
+        CancellationToken cancellationToken = default
+    )
+    {
+        _ = cancellationToken;
+        var store = new InMemoryEventStore();
+        var system = NewSystem(store);
+        RegisterCounter(system);
+
+        await Assert.That(system.IsTerminalEvent<TermCounter>(new TermEnded())).IsTrue();
+        await Assert.That(system.IsTerminalEvent(typeof(TermCounter), new TermEnded())).IsTrue();
+        await Assert.That(system.IsTerminalEvent<TermCounter>(new TermAdded(1))).IsFalse();
+        await Assert.That(system.IsTerminalEvent(typeof(TermCounter), new TermAdded(1))).IsFalse();
+
+        await system.StopAllAsync();
+    }
+
+    [Test, Timeout(20000)]
+    public async Task PublicPredicate_ConditionalOverride_MatchesTheActorRule(
+        CancellationToken cancellationToken = default
+    )
+    {
+        _ = cancellationToken;
+        var store = new InMemoryEventStore();
+        var system = NewSystem(store);
+        system.Register<TermConditionalActor>(
+            _ => new TermConditionalActor(new TermSeed()),
+            () => new TermConditionalActor()
+        );
+
+        await Assert
+            .That(system.IsTerminalEvent<TermConditionalActor>(new TermCondEvent(true)))
+            .IsTrue();
+        await Assert
+            .That(system.IsTerminalEvent<TermConditionalActor>(new TermCondEvent(false)))
+            .IsFalse();
+        await Assert.That(system.IsTerminalEvent<TermConditionalActor>(new TermAdded(1))).IsFalse();
+        await Assert
+            .That(system.IsTerminalEvent(typeof(TermConditionalActor), new TermCondEvent(true)))
+            .IsTrue();
+
+        await system.StopAllAsync();
+    }
+
+    [Test, Timeout(20000)]
+    public async Task PublicPredicate_AgreesWithTheRebuildJudgment_ForStaticAndConditionalStreams(
+        CancellationToken cancellationToken = default
+    )
+    {
+        _ = cancellationToken;
+        var store = new InMemoryEventStore();
+        var system = NewSystem(store);
+        RegisterCounter(system);
+        system.Register<TermConditionalActor>(
+            _ => new TermConditionalActor(new TermSeed()),
+            () => new TermConditionalActor()
+        );
+
+        // Static marker stream: tail not terminal -> predicate false AND a fresh system
+        // rebuilds a live actor (the framework agrees the stream is not over).
+        var staticActor = await system.CreateAsync<TermCounter>(new TermSeed());
+        var staticTail = await store.LoadAsync(staticActor.Id);
+        await Assert.That(system.IsTerminalEvent<TermCounter>(staticTail[^1])).IsFalse();
+        var staticLive = NewSystem(store);
+        RegisterCounter(staticLive);
+        await Assert.That(await staticLive.GetAsync<TermCounter>(staticActor.Id)).IsNotNull();
+        await staticLive.StopAllAsync();
+
+        // After the terminal event: predicate true AND a fresh system refuses to resurrect.
+        await system.AskAsync<object?>(staticActor.Id, new TermFinish());
+        await WaitUntilAsync(async () =>
+            await system.GetAsync<TermCounter>(staticActor.Id) is null
+        );
+        var staticEnded = await store.LoadAsync(staticActor.Id);
+        await Assert.That(system.IsTerminalEvent<TermCounter>(staticEnded[^1])).IsTrue();
+        var staticDead = NewSystem(store);
+        RegisterCounter(staticDead);
+        await Assert.That(await staticDead.GetAsync<TermCounter>(staticActor.Id)).IsNull();
+        await staticDead.StopAllAsync();
+
+        // Conditional stream: non-final outcome -> predicate false AND live rebuild.
+        var condActor = await system.CreateAsync<TermConditionalActor>(new TermSeed());
+        await system.AskAsync<object?>(condActor.Id, new TermConditional(false));
+        var condTail = await store.LoadAsync(condActor.Id);
+        await Assert.That(system.IsTerminalEvent<TermConditionalActor>(condTail[^1])).IsFalse();
+        var condLive = NewSystem(store);
+        condLive.Register<TermConditionalActor>(
+            _ => new TermConditionalActor(new TermSeed()),
+            () => new TermConditionalActor()
+        );
+        await Assert.That(await condLive.GetAsync<TermConditionalActor>(condActor.Id)).IsNotNull();
+        await condLive.StopAllAsync();
+
+        // Final outcome -> predicate true AND no resurrection.
+        await system.AskAsync<object?>(condActor.Id, new TermConditional(true));
+        await WaitUntilAsync(async () =>
+            await system.GetAsync<TermConditionalActor>(condActor.Id) is null
+        );
+        var condEnded = await store.LoadAsync(condActor.Id);
+        await Assert.That(system.IsTerminalEvent<TermConditionalActor>(condEnded[^1])).IsTrue();
+        var condDead = NewSystem(store);
+        condDead.Register<TermConditionalActor>(
+            _ => new TermConditionalActor(new TermSeed()),
+            () => new TermConditionalActor()
+        );
+        await Assert.That(await condDead.GetAsync<TermConditionalActor>(condActor.Id)).IsNull();
+        await condDead.StopAllAsync();
+
+        await system.StopAllAsync();
+    }
 }

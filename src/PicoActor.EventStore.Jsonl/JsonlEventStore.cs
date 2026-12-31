@@ -70,7 +70,8 @@ public sealed class JsonlEventStore<TEventBase>
         IEventStoreEnumerator,
         IEventStoreSnapshot,
         IEventStoreSnapshotSections,
-        IEventLogTailReader
+        IEventLogTailReader,
+        IArchivedStreamStore
     where TEventBase : class, IEvent
 {
     // The name grammar lives in JsonlNames: one spelling of the suffix for the store and the
@@ -87,6 +88,8 @@ public sealed class JsonlEventStore<TEventBase>
 
     private readonly string _root;
     private readonly string _snapshotRoot;
+    private readonly string _archiveRoot;
+    private readonly string _archiveSnapshotRoot;
     private readonly string _markRoot;
     private readonly ConcurrentDictionary<Guid, ulong> _markBuckets = new();
     private readonly JsonlEventStoreOptions _options;
@@ -194,6 +197,23 @@ public sealed class JsonlEventStore<TEventBase>
         // "data" name the same stream and the same -snapshots sibling.
         _root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootDirectory));
         _snapshotRoot = _root + "-snapshots";
+        // The cold root defaults to the sibling <root>-archive and its snapshots to <archiveRoot>-snapshots:
+        // exactly the layout an existing PicoAgent sidecar archive already has on disk, so that directory
+        // is taken over in place (recognised, restored, never rewritten).
+        if (options.ArchiveRoot is { } configuredArchiveRoot)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(
+                configuredArchiveRoot,
+                nameof(JsonlEventStoreOptions.ArchiveRoot)
+            );
+            _archiveRoot = Path.TrimEndingDirectorySeparator(
+                Path.GetFullPath(configuredArchiveRoot)
+            );
+        }
+        else
+            _archiveRoot = _root + "-archive";
+
+        _archiveSnapshotRoot = _archiveRoot + "-snapshots";
         _markRoot = _root + "-marks";
         _locks = new JsonlLockTable(options.MaxAggregateLocks);
         _options = options;
@@ -447,6 +467,12 @@ public sealed class JsonlEventStore<TEventBase>
         await entry.Gate.WaitAsync().ConfigureAwait(false);
         try
         {
+            // 0. An ARCHIVED stream is closed to appends. Checked under the per-actor gate so an
+            //    archive and an append for the same id serialize: without this the hot node gone
+            //    would look like a new stream and fork a second history beside the cold half.
+            if (FindColdPath(actorId) is { } archivedPath)
+                throw ArchivedRefusal(actorId, archivedPath);
+
             // 1. An empty batch is an append that writes nothing, NOT a bypass: it resolves its path
             //    the same way a writing append does (map, then the TypePrefix root pass), and the
             //    version check that follows validates a HELD stream's expectedVersion in both formats.
@@ -1798,6 +1824,319 @@ public sealed class JsonlEventStore<TEventBase>
 
         return result;
     }
+
+    // ═══════════════════════════════════════════════════════════
+    // Archive capability (IArchivedStreamStore)
+    // ═══════════════════════════════════════════════════════════
+
+    /// <inheritdoc/>
+    public ValueTask<bool> IsArchivedAsync(Guid actorId) => new(FindColdPath(actorId) is not null);
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The move is taken under the SAME per-actor gate an append uses, so archive and append for one id
+    /// serialize instead of racing. A stream file keeps its name when it moves (the cold root has the
+    /// same <see cref="FileNameFormat"/> layout), and its snapshot sidecar moves with it
+    /// (<c>&lt;archiveRoot&gt;-snapshots</c>). Two halves of one history — a hot and a cold stream for
+    /// the same id, or both snapshots — are refused BEFORE anything moves, so neither is ever lost.
+    /// A snapshot that cannot follow puts the stream back: the halves are never split.
+    /// </remarks>
+    public async ValueTask<ArchiveOutcome> TryArchiveAsync(Guid actorId)
+    {
+        var entry = _locks.Acquire(actorId);
+        await entry.Gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var hot = ExistingPathFor(actorId);
+            var cold = FindColdPath(actorId);
+
+            if (hot is not null && cold is not null)
+                throw Conflict(actorId, hot, cold);
+
+            if (hot is null)
+                return cold is null ? ArchiveOutcome.NotFound : ArchiveOutcome.AlreadyArchived;
+
+            var coldPath = Path.Combine(_archiveRoot, Path.GetFileName(hot));
+            if (File.Exists(coldPath))
+                throw Conflict(actorId, hot, coldPath);
+
+            var hotSnapshot = SnapshotPathFor(actorId);
+            var coldSnapshot = ColdSnapshotPathFor(actorId);
+            if (File.Exists(hotSnapshot) && File.Exists(coldSnapshot))
+                throw SnapshotConflict(actorId, hotSnapshot, coldSnapshot);
+
+            Directory.CreateDirectory(_archiveRoot);
+            File.Move(hot, coldPath);
+            try
+            {
+                if (File.Exists(hotSnapshot))
+                {
+                    Directory.CreateDirectory(_archiveSnapshotRoot);
+                    File.Move(hotSnapshot, coldSnapshot);
+                }
+            }
+            catch
+            {
+                // Never split the halves: put the stream back when its sidecar could not follow.
+                try
+                {
+                    File.Move(coldPath, hot);
+                }
+                catch
+                {
+                    // best effort rollback; the original failure is the one to report
+                }
+                throw;
+            }
+
+            // The hot half is gone: every cache that remembered it describes a path that no longer
+            // exists (type map, remembered miss, tail mark, snapshot calibration, lazy scan).
+            ForgetActorCaches(actorId);
+            TryDeleteMark(actorId);
+            entry.Invalidate();
+            return ArchiveOutcome.Archived;
+        }
+        finally
+        {
+            entry.Gate.Release();
+            _locks.Release(entry);
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// Restores under the same per-actor gate: the cold stream and its snapshot move back to the hot
+    /// root unchanged, no event is replayed or re-serialized, and the caches that remembered the
+    /// stream as absent are dropped so the very next read sees it (IdOnly's lazy pass, the TypePrefix
+    /// map and negative cache, the tail mark and snapshot calibration). A hot half already present is
+    /// refused before anything moves.
+    /// </remarks>
+    public async ValueTask<bool> TryRestoreAsync(Guid actorId)
+    {
+        var entry = _locks.Acquire(actorId);
+        await entry.Gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var cold = FindColdPath(actorId);
+            if (cold is null)
+                return false;
+
+            var hot = ExistingPathFor(actorId);
+            if (hot is not null)
+                throw Conflict(actorId, hot, cold);
+
+            var hotPath = Path.Combine(_root, Path.GetFileName(cold));
+            ThrowIfOccupiedByDirectory(hotPath);
+
+            var coldSnapshot = ColdSnapshotPathFor(actorId);
+            var hotSnapshot = SnapshotPathFor(actorId);
+            if (File.Exists(coldSnapshot) && File.Exists(hotSnapshot))
+                throw SnapshotConflict(actorId, hotSnapshot, coldSnapshot);
+
+            Directory.CreateDirectory(_root);
+            File.Move(cold, hotPath);
+            try
+            {
+                if (File.Exists(coldSnapshot))
+                {
+                    Directory.CreateDirectory(_snapshotRoot);
+                    File.Move(coldSnapshot, hotSnapshot);
+                }
+            }
+            catch
+            {
+                try
+                {
+                    File.Move(hotPath, cold);
+                }
+                catch
+                {
+                    // best effort rollback; the original failure is the one to report
+                }
+                throw;
+            }
+
+            ForgetActorCaches(actorId);
+
+            // A TypePrefix stream's restored name already carries its prefix: learn it so the next
+            // read resolves without paying a directory pass. An IdOnly name carries none (the id is
+            // the whole stem) and needs no map entry.
+            if (TryParseStreamName(hotPath, out var type, out _) && type.Length > 0)
+                LearnPrefix(actorId, type);
+
+            entry.Invalidate();
+            return true;
+        }
+        finally
+        {
+            entry.Gate.Release();
+            _locks.Release(entry);
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One pass over the cold root, classifying BOTH naming layouts (an old sidecar cold root can hold
+    /// either), deduplicated by id so a stream present under both names is still one archive entry. A
+    /// TypePrefix name already carries the stream kind (its prefix IS the first event's type); an
+    /// IdOnly name carries only the id, so its first event is peeked — the same answer
+    /// <see cref="ListAggregateIdsAsync(string)"/> derives from a first event.
+    /// </remarks>
+    public async ValueTask<IReadOnlyList<Guid>> ListArchivedAsync(string? streamKind = null)
+    {
+        var result = new List<Guid>();
+        if (!Directory.Exists(_archiveRoot))
+            return result;
+
+        var byId = new Dictionary<Guid, (string Type, string Path)>();
+        foreach (
+            var file in new DirectoryInfo(_archiveRoot)
+                .EnumerateFiles()
+                .OrderBy(static f => f.Name, StringComparer.Ordinal)
+        )
+        {
+            // A zero-length file is a failed-append leftover, not a stream — same rule as the hot scan.
+            if (file.Length == 0)
+                continue;
+            if (!TryParseStreamName(file.FullName, out var type, out var id))
+                continue;
+            byId.TryAdd(id, (type, file.FullName));
+        }
+
+        if (streamKind is null)
+        {
+            result.AddRange(byId.Keys);
+            return result;
+        }
+
+        foreach (var (id, entry) in byId)
+        {
+            if (entry.Type.Length > 0)
+            {
+                if (string.Equals(entry.Type, streamKind, StringComparison.Ordinal))
+                    result.Add(id);
+                continue;
+            }
+
+            var first = await PeekFirstAtAsync(entry.Path).ConfigureAwait(false);
+            if (
+                first is not null
+                && string.Equals(first.GetType().Name, streamKind, StringComparison.Ordinal)
+            )
+                result.Add(id);
+        }
+
+        return result;
+    }
+
+    /// <summary>The cold path of <paramref name="actorId"/>'s stream across BOTH naming layouts, or null.</summary>
+    private string? FindColdPath(Guid actorId)
+    {
+        if (!Directory.Exists(_archiveRoot))
+            return null;
+
+        var bare = Path.Combine(_archiveRoot, actorId.ToString("D") + StreamSuffix);
+        if (File.Exists(bare))
+            return bare;
+
+        var suffix = "-" + actorId.ToString("D") + StreamSuffix;
+        foreach (
+            var file in new DirectoryInfo(_archiveRoot)
+                .EnumerateFiles("*" + suffix)
+                .OrderBy(static f => f.Name, StringComparer.Ordinal)
+        )
+        {
+            if (
+                TryParseStreamName(file.FullName, out var type, out var id)
+                && type.Length > 0
+                && id == actorId
+            )
+                return file.FullName;
+        }
+
+        return null;
+    }
+
+    private static bool TryParseStreamName(string path, out string type, out Guid id)
+    {
+        type = string.Empty;
+        id = Guid.Empty;
+
+        var name = Path.GetFileName(path);
+        if (!name.EndsWith(StreamSuffix, StringComparison.Ordinal))
+            return false;
+
+        var stem = name[..^StreamSuffix.Length];
+        if (JsonlNames.TrySplitTypePrefix(stem, out var prefix, out var prefixedId))
+        {
+            type = prefix;
+            id = prefixedId;
+            return true;
+        }
+
+        if (!JsonlNames.TryParseIdOnly(stem, out var bareId))
+            return false;
+
+        id = bareId;
+        return true;
+    }
+
+    private string ColdSnapshotPathFor(Guid actorId) =>
+        Path.Combine(_archiveSnapshotRoot, actorId.ToString("D") + SnapshotSuffix);
+
+    /// <summary>
+    /// Forget every in-memory fact about <paramref name="actorId"/> that a move falsified. A move
+    /// changes what the HOT directory holds, so the IdOnly lazy pass, the TypePrefix type map and
+    /// negative cache, the tail offsets and buffered tail marks all have to be re-learned.
+    /// </summary>
+    private void ForgetActorCaches(Guid actorId)
+    {
+        _missingTypes.TryRemove(actorId, out _);
+        _typeById.TryRemove(actorId, out _);
+        _conflictingPrefixes.TryRemove(actorId, out _);
+        _tailOffsets.TryRemove(actorId, out _);
+        _markBuckets.TryRemove(actorId, out _);
+        lock (_lazyScanGate)
+        {
+            _lazyScanFailure = null;
+            Volatile.Write(ref _lazyScanState, LazyScanNotRun);
+        }
+    }
+
+    private void TryDeleteMark(Guid actorId)
+    {
+        try
+        {
+            var path = MarkPathFor(actorId);
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A mark is an accelerator: a stale one is refused by its own witness check anyway.
+            _logger?.Warning($"Could not delete the tail mark for '{actorId:D}': {ex.Message}");
+        }
+    }
+
+    private InvalidOperationException ArchivedRefusal(Guid actorId, string coldPath) =>
+        new(
+            $"Aggregate '{actorId:D}' is ARCHIVED at '{coldPath}': an archived stream is closed to appends. "
+                + "Restore it first, then append."
+        );
+
+    private InvalidOperationException Conflict(Guid actorId, string hot, string cold) =>
+        new(
+            $"Aggregate '{actorId:D}' has BOTH a hot stream ('{hot}') and an archived stream ('{cold}'): "
+                + "the two halves of one history are never merged, so nothing was moved. Reconcile the two "
+                + "files by hand, then retry."
+        );
+
+    private InvalidOperationException SnapshotConflict(Guid actorId, string hot, string cold) =>
+        new(
+            $"Aggregate '{actorId:D}' has BOTH a hot snapshot ('{hot}') and an archived snapshot ('{cold}'): "
+                + "two snapshots for one history are never merged, so nothing was moved. Reconcile them by "
+                + "hand, then retry."
+        );
 
     // ── Internals ───────────────────────────────────────────────────────────────────────────────
 

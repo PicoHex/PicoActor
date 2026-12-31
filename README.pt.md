@@ -344,7 +344,7 @@ var system = new ActorSystem(new ActorSystemOptions { EventStore = store });
   despejada custa apenas uma nova varredura no próximo append daquele agregado, nunca correção.
   `Logger` é independente do `ILoggerFactory` do DI: passe o mesmo logger explicitamente para ver
   os avisos do armazenamento no seu log.
-- Fora desta versão: escritores multiprocesso, arquivamento/retenção/compactação, linhas estranhas
+- Fora desta versão: escritores multiprocesso, retenção/exclusão/compactação (arquivar um stream é uma capacidade opcional — veja «Streams arquivados»), linhas estranhas
   (não eventos), criptografia/compressão. Eventos do framework **não pedem um segundo codec**: os vínculos
   os encaminham para serializadores gerados no pacote do store (veja «Framework events (event type
   bindings)» abaixo).
@@ -525,6 +525,58 @@ Uma vez aplicado o evento terminal (ao vivo ou no replay):
 Como o último evento decide, um sweep pode ler "o último evento é terminal" como
 "este stream é terminal" — sem tabela por tipo, sem índice: enumerar ids
 (`IEventStoreEnumerator`) + ler o último evento (`IEventLogTailReader.ReadTailAsync(id, 1)`).
+
+Para julgar esse último evento, pergunte ao predicado do framework — a mesma regra que
+o rebuild usa, sem materializar o actor nem fazer E/S do stream:
+
+```csharp
+var tail = await tailReader.ReadTailAsync(streamId, 1);
+var terminal = system.IsTerminalEvent<SessionActor>(tail!.Events[^1]);
+// ou: system.IsTerminalEvent(typeof(SessionActor), lastEvent)
+```
+
+Cobre tanto o marcador estático (`ITerminalEvent`) quanto a substituição condicional do
+actor. O tipo do actor precisa estar registrado com uma fábrica de reconstrução (a mesma
+que `GetAsync` usa); o predicado é puro, então a resposta é a mesma ao vivo e no replay.
+
+### Streams arquivados (IArchivedStreamStore)
+
+Um store **pode** declarar a capacidade opcional de arquivamento — descoberta como qualquer outro
+porto opcional (`store is IArchivedStreamStore`); `IEventStore` em si não muda e
+`InMemoryEventStore` não a declara. Arquivar move um stream concluído (e seu snapshot lateral)
+para uma raiz fria; não é retenção, exclusão nem compactação.
+
+```csharp
+// o portão do framework: só um stream TERMINAL pode ser arquivado
+var outcome = await system.TryArchiveAsync<SessionActor>(id);
+// ArchiveOutcome: Archived | AlreadyArchived | NotFound | NotTerminal
+// ou: system.TryArchiveAsync(typeof(SessionActor), id)
+
+await archivedStore.IsArchivedAsync(id);      // true se estiver na raiz fria
+await archivedStore.TryRestoreAsync(id);      // frio -> quente, false se ausente
+await archivedStore.ListArchivedAsync();      // todos os ids arquivados
+await archivedStore.ListArchivedAsync(nameof(SessionStarted)); // filtrar pelo tipo do primeiro evento
+```
+
+- **Só streams terminais se movem.** `IActorSystem.TryArchiveAsync<T>` lê o último evento
+  (`IEventLogTailReader`) e pergunta a `IsTerminalEvent` (a mesma regra do rebuild: marcador
+  estático `ITerminalEvent` ou override condicional) — um stream não terminal responde
+  `NotTerminal` e fica quente. Um store sem a capacidade ou sem o leitor de cauda lança
+  `InvalidOperationException`.
+- **O contrato de `IEventStore` não muda.** Um stream arquivado não tem arquivo quente, então
+  `LoadAsync` responde vazio — pergunte primeiro `IsArchivedAsync` para distinguir "arquivado" de
+  "ausente". `AppendAsync` em stream arquivado lança `InvalidOperationException` até restaurar.
+- **`GetAsync` nunca ressuscita um stream arquivado** — responde `null`, a mesma recusa de um stream
+  já terminal.
+- **Restore é sem perdas:** `TryRestoreAsync` devolve eventos, versão e snapshot à raiz quente. As
+  metades quente e fria de um id nunca se fundem: arquivar e restaurar recusam com
+  `InvalidOperationException` e não movem nenhuma.
+- **A raiz fria padrão do store JSONL é `<root>-archive`** (snapshots em
+  `<root>-archive-snapshots`; sobrescreva com `JsonlEventStoreOptions.ArchiveRoot`). É o layout
+  que o sidecar do PicoAgent já usa (`data/event-store-archive`), então uma raiz fria existente é
+  assumida como está: nenhum arquivo é reescrito, o nome do stream (e o layout de
+  `FileNameFormat`) é mantido, e restore o move de volta da mesma forma.
+
 
 ### SagaActor (Coordenador de vida finita)
 

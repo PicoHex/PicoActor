@@ -336,13 +336,15 @@ var system = new ActorSystem(new ActorSystemOptions { EventStore = store });
 - Not in this release: multi-process writers, foreign (non-event) lines, encryption/compression.
   Framework events need **no second codec**: bindings route them to serializers generated in the
   store package (see «Framework events (event type bindings)» below).
-- **Archive / retention / compaction is NOT a framework capability — it is the application's.**
+- **Archiving MOVES a finished stream; WHICH streams to archive is still the application's policy.**
   The framework declares a terminal (`ITerminalEvent` / `EventSourcedActor.IsTerminalEvent` /
-  `SagaActor`), and a terminal stream's last event is how a sweep tells it from a live one
-  (`last event is ITerminalEvent`). What to DO after the end — moving the stream to a cold root,
-  deleting it, compacting it — is the application's, and the framework neither performs it nor
-  knows about it: a store whose stream is relocated answers `LoadAsync` with an empty stream, so
-  a relocated terminal stream reads as "absent" unless the application refuses it.
+  `SagaActor`) and asks it through `IActorSystem.IsTerminalEvent<T>(lastEvent)` (static marker or
+  conditional override; no rebuilt actor, no stream I/O). A store may declare the optional
+  `IArchivedStreamStore` capability, and `IActorSystem.TryArchiveAsync<T>` is the framework gate:
+  only a terminal stream can be moved to the cold root, `LoadAsync` keeps its "absent" answer for
+  an archived stream, `AppendAsync` is refused and `GetAsync` never resurrects; restore brings
+  events, version and snapshot back. Retention, deletion and compaction are still out of scope
+  (see «Archived Streams (IArchivedStreamStore)» below).
 
 #### Stream naming (`FileNameFormat`)
 
@@ -515,6 +517,58 @@ Once the terminal event is applied (live or on replay):
 Because the last event decides, a sweep can read "last event is terminal" as
 "this stream is terminal" — no per-kind table, no index: enumerate ids
 (`IEventStoreEnumerator`) + read the last event (`IEventLogTailReader.ReadTailAsync(id, 1)`).
+
+To judge that last event, ask the framework's predicate — the same rule the
+rebuild uses, needing neither a materialized actor nor stream I/O:
+
+```csharp
+var tail = await tailReader.ReadTailAsync(streamId, 1);
+var terminal = system.IsTerminalEvent<SessionActor>(tail!.Events[^1]);
+// or: system.IsTerminalEvent(typeof(SessionActor), lastEvent)
+```
+
+It covers both the static marker (`ITerminalEvent`) and an actor's conditional
+override. The actor type must be registered with a rebuild factory (the same one
+`GetAsync` uses); the predicate it asks is pure, so the answer is identical live
+and on replay.
+
+### Archived Streams (IArchivedStreamStore)
+
+A store **may** declare the optional archive capability — discovered like every other optional
+port (`store is IArchivedStreamStore`); `IEventStore` itself is unchanged and
+`InMemoryEventStore` does not declare it. Archiving moves a finished stream (and its snapshot
+sidecar) to a cold root; it is not retention, deletion or compaction.
+
+```csharp
+// the framework gate: only a TERMINAL stream may be archived
+var outcome = await system.TryArchiveAsync<SessionActor>(id);
+// ArchiveOutcome: Archived | AlreadyArchived | NotFound | NotTerminal
+// or: system.TryArchiveAsync(typeof(SessionActor), id)
+
+await archivedStore.IsArchivedAsync(id);      // true when in the cold root
+await archivedStore.TryRestoreAsync(id);      // cold -> hot, false if absent
+await archivedStore.ListArchivedAsync();      // all archived ids
+await archivedStore.ListArchivedAsync(nameof(SessionStarted)); // filter by first-event type
+```
+
+- **Only terminal streams move.** `IActorSystem.TryArchiveAsync<T>` reads the last event
+  (`IEventLogTailReader`) and asks `IsTerminalEvent` (the same rule the rebuild uses: static
+  `ITerminalEvent` or conditional override) — a non-terminal stream answers `NotTerminal` and
+  stays hot. A store without the capability or the tail reader throws `InvalidOperationException`.
+- **The `IEventStore` contract does not change.** An archived stream has no hot file, so
+  `LoadAsync` answers empty — ask `IsArchivedAsync` first to tell "archived" from "absent".
+  `AppendAsync` on an archived stream throws `InvalidOperationException` until restored.
+- **`GetAsync` never resurrects an archived stream** — it answers `null`, the same refusal an
+  already-terminal stream gets.
+- **Restore is lossless:** `TryRestoreAsync` moves events, version and the snapshot back to the
+  hot root. Hot and cold halves for one id are never merged: both archive and restore refuse with
+  `InvalidOperationException` and move neither.
+- **The JSONL store's default cold root is `<root>-archive`** (snapshots in
+  `<root>-archive-snapshots`; override with `JsonlEventStoreOptions.ArchiveRoot`). That is the
+  layout PicoAgent's sidecar already uses (`data/event-store-archive`), so an existing cold root
+  is taken over in place: no file is rewritten, the stream name (and `FileNameFormat` layout) is
+  kept, and restore moves it back the same way.
+
 
 ### SagaActor (Finite-Life Coordinator)
 

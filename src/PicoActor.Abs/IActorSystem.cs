@@ -157,6 +157,70 @@ public interface IActorSystem
     ValueTask StopAllAsync();
 
     /// <summary>
+    /// Does <paramref name="event"/> terminate a stream of actor type <typeparamref name="T"/>?
+    /// The framework's terminal predicate, pure and I/O-free: the SAME rule the runtime asks
+    /// while applying events and while deciding whether a rebuild may resurrect a stream
+    /// (<see cref="EventSourcedActor.IsTerminalEvent"/>).
+    /// <para>
+    /// Covers BOTH declaration forms — the static marker <see cref="ITerminalEvent"/> and a
+    /// conditional override on the actor. The rule is reached through the registered rebuild
+    /// factory (an unwired, never-replayed, never-dispatched probe per actor type), so a caller
+    /// holding only a stream's last event (<see cref="IEventLogTailReader.ReadTailAsync"/>) can
+    /// decide without materializing the actor or touching the stream store.
+    /// </para>
+    /// <para>
+    /// A type that is not an <see cref="EventSourcedActor"/> answers <see langword="false"/>
+    /// (no stream, no terminal predicate). An event-sourced type registered WITHOUT a rebuild
+    /// factory throws <see cref="InvalidOperationException"/> — the conditional rule cannot be
+    /// asked without it (the same requirement <see cref="GetAsync{T}"/> has for rebuilding).
+    /// </para>
+    /// </summary>
+    bool IsTerminalEvent<T>(IEvent @event)
+        where T : IActor;
+
+    /// <summary>
+    /// Non-generic form of <see cref="IsTerminalEvent{T}(IEvent)"/> for callers that hold an
+    /// actor <see cref="Type"/> (a stream kind mapped to its actor type) rather than a
+    /// compile-time type argument. Same contract: pure, no stream I/O, no actor replay; a
+    /// non-event-sourced type answers <see langword="false"/>; an event-sourced type without a
+    /// registered rebuild factory throws <see cref="InvalidOperationException"/>.
+    /// </summary>
+    bool IsTerminalEvent(Type actorType, IEvent @event);
+
+    /// <summary>
+    /// Archive ONE terminal stream through the framework gate. The store must declare the optional
+    /// <see cref="IArchivedStreamStore"/> capability and <see cref="IEventLogTailReader"/> (throw
+    /// <see cref="InvalidOperationException"/> otherwise), and <typeparamref name="T"/> must be an
+    /// <see cref="EventSourcedActor"/> (throw otherwise).
+    /// <list type="bullet">
+    /// <item>Already archived → <see cref="ArchiveOutcome.AlreadyArchived"/>.</item>
+    /// <item>No stream / no events → <see cref="ArchiveOutcome.NotFound"/>.</item>
+    /// <item>
+    /// The last event is NOT terminal for <typeparamref name="T"/> (the same rule
+    /// <see cref="IsTerminalEvent{T}(IEvent)"/> answers, covering both the static
+    /// <see cref="ITerminalEvent"/> marker and a conditional override) →
+    /// <see cref="ArchiveOutcome.NotTerminal"/>; NOTHING is moved.
+    /// </item>
+    /// <item>Terminal → <c>store.TryArchiveAsync(id)</c>, answering <see cref="ArchiveOutcome.Archived"/>.</item>
+    /// </list>
+    /// <para>
+    /// This is the hard constraint that only finished streams may be archived: the predicate lives on
+    /// the actor (an event type only a domain package can declare), so the gate has to live here rather
+    /// than in a caller's sweep. After the move the stream loads as empty, append is refused, and a
+    /// rebuild through <see cref="GetAsync{T}(Guid)"/> never resurrects it.
+    /// </para>
+    /// </summary>
+    ValueTask<ArchiveOutcome> TryArchiveAsync<T>(Guid actorId)
+        where T : IActor;
+
+    /// <summary>
+    /// Non-generic form of <see cref="TryArchiveAsync{T}(Guid)"/> for a caller that holds the actor
+    /// <see cref="Type"/> (a stream kind mapped to its actor type) rather than a compile-time type
+    /// argument. Same gate and same outcomes.
+    /// </summary>
+    ValueTask<ArchiveOutcome> TryArchiveAsync(Type actorType, Guid actorId);
+
+    /// <summary>
     /// Enumerate aggregate ids whose FIRST event type name matches, then
     /// filter by <paramref name="firstEventMatch"/>. Empty if the store does not
     /// support enumeration. Recovery-path API — not for hot paths.

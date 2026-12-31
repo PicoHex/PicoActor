@@ -323,7 +323,7 @@ var system = new ActorSystem(new ActorSystemOptions { EventStore = store });
 - `MaxAggregateLocks`(預設 `1024`)為每聚合門閂表設上界;被淘汰的條目只會讓該聚合的下一次
   追加多掃一遍,不影響正確性。`Logger` 獨立於 DI 的 `ILoggerFactory`:要看到儲存的告警,
   就把同一個 logger 顯式傳進來。
-- 本次發佈不含:多程序寫入、歸檔/保留/壓縮、外來(非事件)行、加密/壓縮。框架事件**不需要第二套編解碼器**：
+- 本次發佈不含:多程序寫入、保留策略/刪除/壓縮、外來(非事件)行、加密/壓縮（串流的歸檔搬運是可選能力，見「歸檔串流」）。框架事件**不需要第二套編解碼器**：
   繫結只是把它們路由到 store 套件內產生的序列化器（見下文「Framework events」）。
 
 #### Stream naming（串流檔案命名，`FileNameFormat`）
@@ -470,6 +470,51 @@ protected override bool IsTerminalEvent(IEvent e) => e is SessionOutcome o && o.
 因為判定看最後一條事件，歸檔 sweep 可以直接用「最後一條事件是終態 ⇒ 該流已終態」——
 不需要 per-kind 表、不需要索引：列舉 id（`IEventStoreEnumerator`）+ 讀最後一條事件
 （`IEventLogTailReader.ReadTailAsync(id, 1)`）。
+
+判定這條最後事件時，問框架自己的判準 —— 與 rebuild 同一個規則，不需要物化 actor、
+不做流 I/O：
+
+```csharp
+var tail = await tailReader.ReadTailAsync(streamId, 1);
+var terminal = system.IsTerminalEvent<SessionActor>(tail!.Events[^1]);
+// 或：system.IsTerminalEvent(typeof(SessionActor), lastEvent)
+```
+
+它同時涵蓋靜態 marker（`ITerminalEvent`）與 actor 的條件 override。該 actor 類型必須
+註冊了 rebuild factory（`GetAsync` 用的同一個）；被問的判準是純函式，即時與 replay
+答案一致。
+
+### 歸檔串流（IArchivedStreamStore）
+
+儲存**可選**宣告歸檔能力——與其他可選埠一樣用 `store is IArchivedStreamStore` 探測；
+`IEventStore` 本身不變，`InMemoryEventStore` 不宣告它。歸檔只是把已完成的串流（連同快照側車）
+搬到冷根，不是保留策略、刪除或壓縮。
+
+```csharp
+// 框架門：只有終態串流能被歸檔
+var outcome = await system.TryArchiveAsync<SessionActor>(id);
+// ArchiveOutcome: Archived | AlreadyArchived | NotFound | NotTerminal
+// 或：system.TryArchiveAsync(typeof(SessionActor), id)
+
+await archivedStore.IsArchivedAsync(id);      // 在冷根中時為 true
+await archivedStore.TryRestoreAsync(id);      // 冷 → 熱，不存在回傳 false
+await archivedStore.ListArchivedAsync();      // 所有已歸檔 id
+await archivedStore.ListArchivedAsync(nameof(SessionStarted)); // 依首事件類型過濾
+```
+
+- **只搬終態串流。** `IActorSystem.TryArchiveAsync<T>` 用 `IEventLogTailReader` 讀最後一條事件，
+  再問 `IsTerminalEvent`（與 rebuild 同一規則：靜態 `ITerminalEvent` 或條件 override）——非終態
+  回傳 `NotTerminal` 並留在熱根。store 缺歸檔能力或 tail reader 會拋 `InvalidOperationException`。
+- **`IEventStore` 契約不變。** 已歸檔串流在熱根沒有檔案，`LoadAsync` 回傳空——先問 `IsArchivedAsync`
+  區分「已歸檔」與「不存在」。歸檔後 `AppendAsync` 拋 `InvalidOperationException`，恢復後才可寫。
+- **`GetAsync` 不會復活已歸檔的串流**——回傳 `null`，與已終態串流走同一條拒絕。
+- **restore 無損：** `TryRestoreAsync` 把事件、版本與快照搬回熱根。同一 id 的熱/冷兩半永不合併：
+  歸檔與恢復都拒絕（`InvalidOperationException`），且兩半都不丟。
+- **JSONL store 預設冷根是 `<root>-archive`**（快照在 `<root>-archive-snapshots`；可用
+  `JsonlEventStoreOptions.ArchiveRoot` 覆寫）。這正是 PicoAgent sidecar 既有的佈局
+  （`data/event-store-archive`），所以舊冷根原樣接管：不重寫檔案，串流檔名（與 `FileNameFormat`
+  佈局）保持不變，restore 時依同佈局搬回。
+
 
 ### SagaActor（有限生命週期協調器）
 

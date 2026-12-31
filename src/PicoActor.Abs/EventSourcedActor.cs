@@ -122,6 +122,11 @@ public abstract class EventSourcedActor : Actor, IEventSourcedActor, ISnapshotab
     /// the stream never resurrects it. Opt-in: declaring no terminal event leaves the actor behaving
     /// exactly as before.
     /// </para>
+    /// <para>
+    /// Applications that hold only a stream's last event ask
+    /// <see cref="IActorSystem.IsTerminalEvent{T}(IEvent)"/> (or the <see cref="Type"/> overload)
+    /// — the same rule, through the registered rebuild factory, without rebuilding the actor.
+    /// </para>
     /// </summary>
     protected virtual bool IsTerminalEvent(IEvent @event) => @event is ITerminalEvent;
 

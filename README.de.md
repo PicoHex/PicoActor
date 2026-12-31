@@ -348,7 +348,7 @@ var system = new ActorSystem(new ActorSystemOptions { EventStore = store });
   Eintrag kostet einen erneuten Scan beim nächsten Append dieses Aggregats, nie Korrektheit.
   `Logger` ist unabhängig von der DI-`ILoggerFactory`: übergeben Sie denselben Logger explizit,
   um die Warnungen des Speichers in Ihrem Log zu sehen.
-- Nicht in dieser Version: Mehrprozess-Schreiber, Archivierung/Aufbewahrung/Kompaktierung, fremde
+- Nicht in dieser Version: Mehrprozess-Schreiber, Aufbewahrung/Löschen/Kompaktierung (das Archivieren eines Streams ist eine optionale Fähigkeit — siehe «Archivierte Streams»), fremde
   (Nicht-Ereignis-)Zeilen, Verschlüsselung/Kompression. Framework-Ereignisse brauchen **keinen zweiten
   Codec**: Bindungen routen sie an Serializer, die im Store-Paket generiert werden (siehe unten
   «Framework events (event type bindings)»).
@@ -539,6 +539,59 @@ Sobald das Terminal-Event angewendet wird (live oder beim Replay):
 Weil das letzte Event entscheidet, kann ein Sweep „letztes Event ist terminal" als
 „dieser Stream ist terminal" lesen — keine Tabelle pro Kind, kein Index: Ids enumerieren
 (`IEventStoreEnumerator`) + das letzte Event lesen (`IEventLogTailReader.ReadTailAsync(id, 1)`).
+
+Um dieses letzte Event zu beurteilen, frag das Prädikat des Frameworks — dieselbe Regel,
+die der Rebuild nutzt, ohne materialisierten Actor und ohne Stream-I/O:
+
+```csharp
+var tail = await tailReader.ReadTailAsync(streamId, 1);
+var terminal = system.IsTerminalEvent<SessionActor>(tail!.Events[^1]);
+// oder: system.IsTerminalEvent(typeof(SessionActor), lastEvent)
+```
+
+Es deckt sowohl den statischen Marker (`ITerminalEvent`) als auch ein bedingtes Override
+des Actors ab. Der Actor-Typ muss mit einer Neuaufbau-Factory registriert sein (dieselbe,
+die `GetAsync` nutzt); das Prädikat ist rein, die Antwort ist live und im Replay gleich.
+
+### Archivierte Streams (IArchivedStreamStore)
+
+Ein Store **kann** die optionale Archiv-Fähigkeit deklarieren — entdeckt wie jeder andere
+optionale Port (`store is IArchivedStreamStore`); `IEventStore` selbst bleibt unverändert, und
+`InMemoryEventStore` deklariert sie nicht. Archivieren verschiebt einen fertigen Stream (samt
+Snapshot-Sidecar) in ein Kalt-Root; es ist keine Aufbewahrung, kein Löschen und keine Kompaktierung.
+
+```csharp
+// das Framework-Gate: nur ein TERMINALER Stream darf archiviert werden
+var outcome = await system.TryArchiveAsync<SessionActor>(id);
+// ArchiveOutcome: Archived | AlreadyArchived | NotFound | NotTerminal
+// oder: system.TryArchiveAsync(typeof(SessionActor), id)
+
+await archivedStore.IsArchivedAsync(id);      // true, wenn im Kalt-Root
+await archivedStore.TryRestoreAsync(id);      // kalt -> heiß, false wenn abwesend
+await archivedStore.ListArchivedAsync();      // alle archivierten Ids
+await archivedStore.ListArchivedAsync(nameof(SessionStarted)); // nach Erst-Ereignistyp filtern
+```
+
+- **Nur terminale Streams werden verschoben.** `IActorSystem.TryArchiveAsync<T>` liest das letzte
+  Ereignis (`IEventLogTailReader`) und fragt `IsTerminalEvent` (dieselbe Regel wie der Rebuild:
+  statischer `ITerminalEvent`-Marker oder bedingtes Override) — ein nicht-terminaler Stream
+  antwortet `NotTerminal` und bleibt heiß. Ein Store ohne Fähigkeit oder Tail-Reader wirft
+  `InvalidOperationException`.
+- **Der `IEventStore`-Vertrag bleibt unverändert.** Ein archivierter Stream hat keine heiße Datei,
+  also antwortet `LoadAsync` leer — frage zuerst `IsArchivedAsync`, um „archiviert" von „abwesend"
+  zu unterscheiden. `AppendAsync` auf einem archivierten Stream wirft `InvalidOperationException`
+  bis zur Wiederherstellung.
+- **`GetAsync` belebt einen archivierten Stream nie wieder** — es antwortet `null`, dieselbe
+  Ablehnung wie bei einem bereits terminalen Stream.
+- **Restore ist verlustfrei:** `TryRestoreAsync` verschiebt Ereignisse, Version und Snapshot zurück
+  ins heiße Root. Heiße und kalte Hälfte eines Ids werden nie zusammengeführt: Archivieren und
+  Wiederherstellen lehnen beide mit `InvalidOperationException` ab und verschieben nichts.
+- **Das Standard-Kalt-Root des JSONL-Stores ist `<root>-archive`** (Snapshots in
+  `<root>-archive-snapshots`; überschreibbar mit `JsonlEventStoreOptions.ArchiveRoot`). Das ist
+  das Layout, das der PicoAgent-Sidecar bereits nutzt (`data/event-store-archive`), also wird ein
+  bestehendes Kalt-Root unverändert übernommen: keine Datei wird umgeschrieben, der Stream-Name
+  (und das `FileNameFormat`-Layout) bleibt erhalten, und Restore verschiebt ihn genauso zurück.
+
 
 ### SagaActor (Koordinator mit endlicher Lebensdauer)
 

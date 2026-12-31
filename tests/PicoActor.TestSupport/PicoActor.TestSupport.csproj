@@ -18,5 +18,9 @@
          and build/PicoJetson.targets off. -->
     <PackageReference Include="PicoJetson" PrivateAssets="none" />
     <ProjectReference Include="..\..\src\PicoActor.Abs\PicoActor.Abs.csproj" />
+    <!-- PicoActor: the archive conformance suite drives the REAL runtime (GetAsync never resurrects
+         an archived stream) against the store under test — the capability is a framework gate, not
+         only a store method. -->
+    <ProjectReference Include="..\..\src\PicoActor\PicoActor.csproj" />
   </ItemGroup>
 </Project>

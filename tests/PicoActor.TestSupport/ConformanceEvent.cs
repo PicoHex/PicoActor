@@ -16,6 +16,7 @@ namespace PicoActor.TestSupport;
 /// </para>
 /// </summary>
 [PicoDerivedType(typeof(SSnapshotAdded), "ss-added")]
+[PicoDerivedType(typeof(SSnapshotEnded), "ss-ended")]
 public abstract record ConformanceEvent : IEvent;
 
 /// <summary>
@@ -24,3 +25,10 @@ public abstract record ConformanceEvent : IEvent;
 /// <c>RebuildReaderPathTests</c> looks an aggregate up by <c>nameof(SSnapshotAdded)</c>.
 /// </summary>
 public sealed record SSnapshotAdded(int Delta) : ConformanceEvent;
+
+/// <summary>
+/// The terminal conformance event: a stream whose LAST event is this one is a finished stream. The
+/// archive conformance suite seeds terminal streams with it and asks the framework's predicate
+/// (<see cref="IActorSystem.IsTerminalEvent{T}(IEvent)"/>) about it.
+/// </summary>
+public sealed record SSnapshotEnded(string Reason) : ConformanceEvent, ITerminalEvent;

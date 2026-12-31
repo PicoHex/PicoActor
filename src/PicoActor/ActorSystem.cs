@@ -12,6 +12,14 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
     private readonly ConcurrentDictionary<Type, Func<object>> _rebuildFactories = new();
 
     /// <summary>
+    /// One unwired probe per event-sourced actor type for <see cref="IsTerminalEvent(Type, IEvent)"/>
+    /// — constructed once from the registered rebuild factory, marked discarded and stopped so
+    /// its loop never runs a lifecycle hook or dispatches a command. The terminal predicate is
+    /// pure, so sharing the instance across callers is safe.
+    /// </summary>
+    private readonly ConcurrentDictionary<Type, EventSourcedActor> _terminalProbes = new();
+
+    /// <summary>
     /// Per-id single-flight gates for <see cref="GetAsync{T}"/> (rebuild + initialization).
     /// Entries are never reclaimed — see the gate comment in <see cref="GetAsync{T}"/>.
     /// </summary>
@@ -288,6 +296,16 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
             // Another caller may have completed the rebuild while we waited.
             if (_registry.TryGetValue(id, out var winner))
                 return await ResolveRegisteredAsync<T>(id, winner).ConfigureAwait(false);
+
+            // An ARCHIVED stream is not resurrected either — the same refusal as an already-terminal
+            // stream, answered BEFORE any read: the store's LoadAsync contract is unchanged (an
+            // archived stream loads as empty), so a store that still exposes the id would otherwise
+            // rebuild from nothing. Asked under the per-id rebuild gate, beside the read it guards.
+            if (
+                _eventStore is IArchivedStreamStore archivedStore
+                && await archivedStore.IsArchivedAsync(id).ConfigureAwait(false)
+            )
+                return default;
 
             // Capability discovery is this ONE test: a store that implements the cursor read
             // port is rebuilt through it (the tail is read and materialized, the head is never
@@ -1263,6 +1281,90 @@ public sealed class ActorSystem : IActorSystem, IActorPassivationHost
         {
             // Diagnostics only: a broken sink is not a reason to fail the caller.
         }
+    }
+
+    /// <inheritdoc/>
+    public ValueTask<ArchiveOutcome> TryArchiveAsync<T>(Guid actorId)
+        where T : IActor => TryArchiveAsync(typeof(T), actorId);
+
+    /// <inheritdoc/>
+    public async ValueTask<ArchiveOutcome> TryArchiveAsync(Type actorType, Guid actorId)
+    {
+        ArgumentNullException.ThrowIfNull(actorType);
+
+        // Capability first: a store that cannot archive has no answer to give, and the caller's
+        // configuration is wrong — say so instead of returning a misleading NotFound.
+        if (_eventStore is not IArchivedStreamStore archivedStore)
+            throw new InvalidOperationException(
+                "The event store does not implement IArchivedStreamStore: archiving is an optional "
+                    + "capability the store must declare."
+            );
+
+        if (_eventStore is not IEventLogTailReader tailReader)
+            throw new InvalidOperationException(
+                "The event store does not implement IEventLogTailReader: the last event of the stream "
+                    + "is what the framework gate reads to decide whether the stream is terminal."
+            );
+
+        // Terminality is a mechanism of event-sourced actors only: anything else has no stream and no
+        // predicate to ask, so the gate cannot authorize a move.
+        if (!typeof(EventSourcedActor).IsAssignableFrom(actorType))
+            throw new InvalidOperationException(
+                $"{actorType.Name} is not an EventSourcedActor: only an event-sourced stream has a "
+                    + "terminal predicate, so the framework cannot decide whether it may be archived."
+            );
+
+        if (await archivedStore.IsArchivedAsync(actorId).ConfigureAwait(false))
+            return ArchiveOutcome.AlreadyArchived;
+
+        var tail = await tailReader.ReadTailAsync(actorId, 1).ConfigureAwait(false);
+        if (tail is null || tail.Events.Count == 0)
+            return ArchiveOutcome.NotFound;
+
+        // The SAME predicate the runtime asks while applying events and while refusing to resurrect:
+        // static ITerminalEvent OR a conditional actor override. A non-terminal stream is left alone.
+        if (!IsTerminalEvent(actorType, tail.Events[^1]))
+            return ArchiveOutcome.NotTerminal;
+
+        return await archivedStore.TryArchiveAsync(actorId).ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public bool IsTerminalEvent<T>(IEvent @event)
+        where T : IActor => IsTerminalEvent(typeof(T), @event);
+
+    /// <inheritdoc/>
+    public bool IsTerminalEvent(Type actorType, IEvent @event)
+    {
+        ArgumentNullException.ThrowIfNull(actorType);
+        ArgumentNullException.ThrowIfNull(@event);
+
+        // Terminality is a mechanism of event-sourced actors only: anything else has no
+        // stream and no predicate to ask.
+        if (!typeof(EventSourcedActor).IsAssignableFrom(actorType))
+            return false;
+
+        if (!_terminalProbes.TryGetValue(actorType, out var probe))
+        {
+            if (!_rebuildFactories.TryGetValue(actorType, out var factory))
+                throw new InvalidOperationException(
+                    $"No rebuild factory registered for {actorType.Name}: "
+                        + "IsTerminalEvent asks the actor's terminal predicate through the same "
+                        + "rebuild factory GetAsync uses. Register the type with a rebuildFactory."
+                );
+
+            // Unwired probe: no id, no system, no store, no replay, no command dispatched.
+            // Marking it discarded before the stop makes its gated loop exit without running
+            // OnReadyAsync or OnInitialized; the predicate itself stays callable.
+            var created = (EventSourcedActor)factory();
+            created.MarkDiscarded();
+            created.SignalStop();
+            if (!_terminalProbes.TryAdd(actorType, created))
+                _terminalProbes.TryGetValue(actorType, out created!);
+            probe = created;
+        }
+
+        return probe.EvaluateTerminalEvent(@event);
     }
 
     /// <inheritdoc/>

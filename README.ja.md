@@ -338,7 +338,7 @@ var system = new ActorSystem(new ActorSystemOptions { EventStore = store });
   その集約の次の追加で 1 回スキャンし直すだけで、正しさには影響しません。`Logger` は DI の
   `ILoggerFactory` とは独立です:ストアの警告を自分のログで見たいなら同じ logger を明示的に
   渡してください。
-- 本リリースの対象外:マルチプロセス書き込み、アーカイブ/保持/コンパクション、外来(非イベント)行、
+- 本リリースの対象外:マルチプロセス書き込み、保持ポリシー/削除/コンパクション（ストリームのアーカイブ移動は任意機能、後述の「アーカイブされたストリーム」参照）、外来(非イベント)行、
   暗号化/圧縮。フレームワークイベントに**第 2 のコーデックは不要**です：バインディングは store パッケージで
   生成されるシリアライザへルーティングするだけです（後述の「Framework events」参照）。
 
@@ -515,6 +515,57 @@ protected override bool IsTerminalEvent(IEvent e) => e is SessionOutcome o && o.
 最後のイベントで判定するので、スイープは「最後のイベントが終端 ⇒ そのストリームは終端済み」
 を使える — kind ごとの表もインデックスも不要：id を列挙
 （`IEventStoreEnumerator`）＋最後のイベントを読む（`IEventLogTailReader.ReadTailAsync(id, 1)`）。
+
+その最後のイベントを判定するには、フレームワークの述語に問い合わせます — rebuild と同じ
+規則で、アクターの materialize もストリーム I/O も不要です：
+
+```csharp
+var tail = await tailReader.ReadTailAsync(streamId, 1);
+var terminal = system.IsTerminalEvent<SessionActor>(tail!.Events[^1]);
+// または: system.IsTerminalEvent(typeof(SessionActor), lastEvent)
+```
+
+静的な marker（`ITerminalEvent`）とアクターの条件付き override の両方をカバーします。
+アクター型は rebuild factory（`GetAsync` が使うもの）付きで登録されている必要があり、
+問い合わせる述語は純粋なので、ライブでもリプレイでも同じ答えになります。
+
+### アーカイブされたストリーム (IArchivedStreamStore)
+
+ストアはアーカイブ能力を**任意で**宣言できます — 他の任意ポートと同じく
+`store is IArchivedStreamStore` で検出します。`IEventStore` 自体は変わらず、
+`InMemoryEventStore` はこれを宣言しません。アーカイブは完了したストリーム（とスナップショット
+サイドカー）をコールドルートへ移すだけで、保持・削除・コンパクションではありません。
+
+```csharp
+// フレームワークのゲート: 終端ストリームだけがアーカイブできる
+var outcome = await system.TryArchiveAsync<SessionActor>(id);
+// ArchiveOutcome: Archived | AlreadyArchived | NotFound | NotTerminal
+// または: system.TryArchiveAsync(typeof(SessionActor), id)
+
+await archivedStore.IsArchivedAsync(id);      // コールドルートにあれば true
+await archivedStore.TryRestoreAsync(id);      // cold -> hot、無ければ false
+await archivedStore.ListArchivedAsync();      // 全アーカイブ id
+await archivedStore.ListArchivedAsync(nameof(SessionStarted)); // 先頭イベント型で絞る
+```
+
+- **終端ストリームだけを移す。** `IActorSystem.TryArchiveAsync<T>` は最後のイベントを
+  `IEventLogTailReader` で読み、`IsTerminalEvent`（rebuild と同じ規則: 静的
+  `ITerminalEvent` か条件付き override）に問います — 非終端は `NotTerminal` を返し hot のまま。
+  能力や tail reader の無いストアは `InvalidOperationException`。
+- **`IEventStore` の契約は不変。** アーカイブ済みストリームに hot ファイルは無いので
+  `LoadAsync` は空を返す — 「アーカイブ済み」と「不在」はまず `IsArchivedAsync` で区別。
+  アーカイブ後の `AppendAsync` は復元まで `InvalidOperationException`。
+- **`GetAsync` はアーカイブ済みストリームを復活させない** — `null` を返し、終端済み
+  ストリームと同じ拒否になります。
+- **restore は無損:** `TryRestoreAsync` はイベント・バージョン・スナップショットを hot ルートへ
+  戻します。同じ id の hot/cold 半分は決して統合しません: archive も restore も
+  `InvalidOperationException` で拒否し、どちらも失いません。
+- **JSONL ストアの既定コールドルートは `<root>-archive`**（スナップショットは
+  `<root>-archive-snapshots`、`JsonlEventStoreOptions.ArchiveRoot` で上書き）。これは
+  PicoAgent の sidecar が既に使う配置（`data/event-store-archive`）と同じなので、既存の
+  コールドルートをそのまま引き継ぎます: ファイルは書き換えず、ストリーム名（と
+  `FileNameFormat` 配置）を保ち、restore も同じ配置で戻します。
+
 
 ### SagaActor（有限ライフタイムのコーディネーター）
 

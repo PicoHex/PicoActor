@@ -338,7 +338,7 @@ var system = new ActorSystem(new ActorSystemOptions { EventStore = store });
   다음 추가에서 한 번 다시 스캔할 뿐이며 정확성에는 영향이 없습니다. `Logger`는 DI의
   `ILoggerFactory`와 독립적입니다: 저장소의 경고를 자신의 로그에서 보려면 같은 logger를
   명시적으로 전달하세요.
-- 이번 릴리스 범위 밖: 다중 프로세스 쓰기, 아카이브/보존/컴팩션, 외래(비이벤트) 줄, 암호화/압축.
+- 이번 릴리스 범위 밖: 다중 프로세스 쓰기, 보존/삭제/컴팩션(스트림 아카이브 이동은 선택 기능 — 아래 「아카이브된 스트림」 참고), 외래(비이벤트) 줄, 암호화/압축.
   프레임워크 이벤트에 **두 번째 코덱은 필요 없습니다**: 바인딩은 store 패키지에서 생성된 직렬화기로
   라우팅할 뿐입니다(아래 "Framework events" 참고).
 
@@ -509,6 +509,56 @@ protected override bool IsTerminalEvent(IEvent e) => e is SessionOutcome o && o.
 마지막 이벤트가 결정하므로 sweep은 "마지막 이벤트가 터미널 ⇒ 이 스트림은 터미널"로
 읽을 수 있습니다 — kind별 표도, 인덱스도 필요 없습니다: id 열거
 (`IEventStoreEnumerator`) + 마지막 이벤트 읽기(`IEventLogTailReader.ReadTailAsync(id, 1)`).
+
+그 마지막 이벤트를 판정하려면 프레임워크의 판정 규칙에 물어보세요 — rebuild가 쓰는 것과
+같은 규칙이며, 액터를 materialize하지도 스트림 I/O를 하지도 않습니다:
+
+```csharp
+var tail = await tailReader.ReadTailAsync(streamId, 1);
+var terminal = system.IsTerminalEvent<SessionActor>(tail!.Events[^1]);
+// 또는: system.IsTerminalEvent(typeof(SessionActor), lastEvent)
+```
+
+정적 marker(`ITerminalEvent`)와 액터의 조건부 override를 모두 다룹니다. 해당 액터
+타입은 rebuild factory(`GetAsync`가 쓰는 것)로 등록되어 있어야 하며, 물어보는 판정은
+순수 함수라 실시간과 리플레이에서 같은 답을 냅니다.
+
+### 아카이브된 스트림(IArchivedStreamStore)
+
+스토어는 아카이브 능력을 **선택적으로** 선언할 수 있습니다 — 다른 선택 포트와 같이
+`store is IArchivedStreamStore` 로 탐지합니다. `IEventStore` 자체는 변하지 않으며
+`InMemoryEventStore` 는 이를 선언하지 않습니다. 아카이브는 완료된 스트림(과 스냅샷 사이드카)을
+콜드 루트로 옮기는 것뿐이며, 보존·삭제·컴팩션이 아닙니다.
+
+```csharp
+// 프레임워크 게이트: 터미널 스트림만 아카이브할 수 있습니다
+var outcome = await system.TryArchiveAsync<SessionActor>(id);
+// ArchiveOutcome: Archived | AlreadyArchived | NotFound | NotTerminal
+// 또는: system.TryArchiveAsync(typeof(SessionActor), id)
+
+await archivedStore.IsArchivedAsync(id);      // 콜드 루트에 있으면 true
+await archivedStore.TryRestoreAsync(id);      // cold -> hot, 없으면 false
+await archivedStore.ListArchivedAsync();      // 모든 아카이브 id
+await archivedStore.ListArchivedAsync(nameof(SessionStarted)); // 첫 이벤트 타입으로 필터
+```
+
+- **터미널 스트림만 옮깁니다.** `IActorSystem.TryArchiveAsync<T>` 는 마지막 이벤트를
+  `IEventLogTailReader` 로 읽고 `IsTerminalEvent`(rebuild 와 같은 규칙: 정적 `ITerminalEvent`
+  또는 조건부 override)에 묻습니다 — 비터미널은 `NotTerminal` 을 답하고 hot 에 남습니다.
+  능력이나 tail reader 가 없는 스토어는 `InvalidOperationException`.
+- **`IEventStore` 계약은 그대로입니다.** 아카이브된 스트림은 hot 파일이 없으므로
+  `LoadAsync` 는 빈 결과를 답합니다 — "아카이브됨"과 "없음"은 먼저 `IsArchivedAsync` 로 구분.
+  아카이브 후 `AppendAsync` 는 복원 전까지 `InvalidOperationException`.
+- **`GetAsync` 는 아카이브된 스트림을 되살리지 않습니다** — `null` 을 답하며, 이미 터미널인
+  스트림과 같은 거부입니다.
+- **restore 는 무손실:** `TryRestoreAsync` 는 이벤트·버전·스냅샷을 hot 루트로 되돌립니다.
+  같은 id 의 hot/cold 두 조각은 절대 합치지 않습니다: 아카이브와 복원 모두
+  `InvalidOperationException` 으로 거부하며 어느 쪽도 잃지 않습니다.
+- **JSONL 스토어의 기본 콜드 루트는 `<root>-archive`**(스냅샷은 `<root>-archive-snapshots`,
+  `JsonlEventStoreOptions.ArchiveRoot` 로 덮어쓰기). 이는 PicoAgent sidecar 가 이미 쓰는
+  배치(`data/event-store-archive`)와 같으므로 기존 콜드 루트를 그대로 인수합니다: 파일을
+  다시 쓰지 않고 스트림 이름(과 `FileNameFormat` 배치)을 유지하며 restore 도 같은 배치로 되돌립니다.
+
 
 ### SagaActor(유한 수명 코디네이터)
 

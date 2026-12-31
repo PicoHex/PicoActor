@@ -349,7 +349,7 @@ var system = new ActorSystem(new ActorSystemOptions { EventStore = store });
   évincée coûte un nouveau parcours au prochain append de cet agrégat, jamais la correction.
   `Logger` est indépendant de l'`ILoggerFactory` de la DI : passez explicitement le même logger
   pour voir les avertissements du stockage dans votre log.
-- Hors de cette version : écritures multi-processus, archivage/rétention/compaction, lignes
+- Hors de cette version : écritures multi-processus, rétention/suppression/compaction (l'archivage d'un flux est une capacité optionnelle — voir « Flux archivés »), lignes
   étrangères (non-événements), chiffrement/compression. Les événements du framework **ne demandent pas de
   second codec** : les liaisons les acheminent vers des sérialiseurs générés dans le package du store
   (voir « Framework events (event type bindings) » ci-dessous).
@@ -536,6 +536,61 @@ Une fois l'événement terminal appliqué (en direct ou au replay) :
 Comme le dernier événement décide, un sweep peut lire « le dernier événement est terminal »
 comme « ce flux est terminal » — pas de table par type ni d'index : énumérer les ids
 (`IEventStoreEnumerator`) + lire le dernier événement (`IEventLogTailReader.ReadTailAsync(id, 1)`).
+
+Pour juger ce dernier événement, interroge le prédicat du framework — la même règle que
+le rebuild, sans matérialiser l'actor ni faire d'E/S sur le flux :
+
+```csharp
+var tail = await tailReader.ReadTailAsync(streamId, 1);
+var terminal = system.IsTerminalEvent<SessionActor>(tail!.Events[^1]);
+// ou : system.IsTerminalEvent(typeof(SessionActor), lastEvent)
+```
+
+Cela couvre à la fois le marqueur statique (`ITerminalEvent`) et la surcharge
+conditionnelle d'un actor. Le type d'actor doit être enregistré avec une fabrique de
+reconstruction (celle que `GetAsync` utilise) ; le prédicat est pur, la réponse est la
+même en direct et au replay.
+
+### Flux archivés (IArchivedStreamStore)
+
+Un stockage **peut** déclarer la capacité optionnelle d'archivage — découverte comme tout autre
+port optionnel (`store is IArchivedStreamStore`) ; `IEventStore` lui-même ne change pas et
+`InMemoryEventStore` ne la déclare pas. Archiver déplace un flux terminé (et son instantané
+annexe) vers une racine froide ; ce n'est ni de la rétention, ni de la suppression, ni de la
+compaction.
+
+```csharp
+// la porte du framework : seul un flux TERMINAL peut être archivé
+var outcome = await system.TryArchiveAsync<SessionActor>(id);
+// ArchiveOutcome: Archived | AlreadyArchived | NotFound | NotTerminal
+// ou : system.TryArchiveAsync(typeof(SessionActor), id)
+
+await archivedStore.IsArchivedAsync(id);      // true s'il est dans la racine froide
+await archivedStore.TryRestoreAsync(id);      // froid -> chaud, false s'il est absent
+await archivedStore.ListArchivedAsync();      // tous les id archivés
+await archivedStore.ListArchivedAsync(nameof(SessionStarted)); // filtrer par type du premier événement
+```
+
+- **Seuls les flux terminaux sont déplacés.** `IActorSystem.TryArchiveAsync<T>` lit le dernier
+  événement (`IEventLogTailReader`) et interroge `IsTerminalEvent` (la même règle que le rebuild :
+  marqueur statique `ITerminalEvent` ou surcharge conditionnelle) — un flux non terminal répond
+  `NotTerminal` et reste chaud. Un stockage sans la capacité ou sans le lecteur de queue lève
+  `InvalidOperationException`.
+- **Le contrat de `IEventStore` ne change pas.** Un flux archivé n'a pas de fichier chaud, donc
+  `LoadAsync` répond vide — demandez d'abord `IsArchivedAsync` pour distinguer « archivé » de
+  « absent ». `AppendAsync` sur un flux archivé lève `InvalidOperationException` jusqu'à la
+  restauration.
+- **`GetAsync` ne ressuscite jamais un flux archivé** — il répond `null`, le même refus qu'un flux
+  déjà terminal.
+- **Restore ne perd rien :** `TryRestoreAsync` ramène événements, version et instantané dans la
+  racine chaude. Les moitiés chaude et froide d'un id ne sont jamais fusionnées : archiver comme
+  restaurer refusent avec `InvalidOperationException` et ne déplacent aucune des deux.
+- **La racine froide par défaut du stockage JSONL est `<root>-archive`** (instantanés dans
+  `<root>-archive-snapshots` ; remplaçable par `JsonlEventStoreOptions.ArchiveRoot`). C'est la
+  disposition que le sidecar de PicoAgent utilise déjà (`data/event-store-archive`), donc une
+  racine froide existante est reprise telle quelle : aucun fichier n'est réécrit, le nom du flux
+  (et la disposition `FileNameFormat`) est conservé, et restore le remet de la même façon.
+
 
 ### SagaActor (Coordonnateur à durée de vie finie)
 

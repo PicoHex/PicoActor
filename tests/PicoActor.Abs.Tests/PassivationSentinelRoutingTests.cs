@@ -55,6 +55,17 @@ internal class RecordingStopSystem : IActorSystem
 
     public ValueTask StopAllAsync() => throw new NotSupportedException();
 
+    public ValueTask<ArchiveOutcome> TryArchiveAsync<T>(Guid actorId)
+        where T : IActor => throw new NotSupportedException();
+
+    public ValueTask<ArchiveOutcome> TryArchiveAsync(Type actorType, Guid actorId) =>
+        throw new NotSupportedException();
+
+    public bool IsTerminalEvent<T>(IEvent @event)
+        where T : IActor => throw new NotSupportedException();
+
+    public bool IsTerminalEvent(Type actorType, IEvent @event) => throw new NotSupportedException();
+
     public ValueTask<IReadOnlyList<Guid>> FindAggregateIds(
         string firstEventType,
         Func<IEvent, bool> firstEventMatch
