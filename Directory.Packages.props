@@ -99,8 +99,8 @@
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.*" />
     <!-- Packing: 11.0.* (fix segment floats) -->
     <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="11.0.*" />
-    <!-- Tests: 1.95.* (fix segment floats). A newer minor of TUnit changes its API,
-         so 1.95 is the ceiling until someone opens a PR for the next band. -->
-    <PackageVersion Include="TUnit" Version="1.95.*" />
+    <!-- Tests: 1.96.* (fix segment floats). A newer minor of TUnit changes its API,
+         so 1.96 is the ceiling until someone opens a PR for the next band. -->
+    <PackageVersion Include="TUnit" Version="1.96.*" />
   </ItemGroup>
 </Project>
